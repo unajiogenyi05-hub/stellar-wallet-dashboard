@@ -7,7 +7,11 @@
  *
  * Uses globalThis.fetch as a seam: api.js calls the bare `fetch` global,
  * which resolves through globalThis in Node 24.  Each test replaces it
- * before calling the function under test, then restores the original.
+ * before calling the function under test.
+ *
+ * The timeout test uses node:test mock timers (t.mock.timers) to advance
+ * the clock by 15000 ms so that api.js's own setTimeout fires and calls
+ * controller.abort() — no manual abort dispatch from the test.
  *
  * Run with: node --test tests/api.test.js
  */
@@ -117,38 +121,30 @@ test('fetchAccount: other HTTP error throws with status code', async () => {
   );
 });
 
-test('fetchAccount: AbortError throws "Request timed out"', async () => {
-  mockFetch(async (_url, opts) => new Promise((_res, rej) => {
+test('fetchAccount: AbortError throws "Request timed out"', async (t) => {
+  // Enable mock timers so api.js's internal setTimeout fires synchronously
+  // when we tick 15000 ms, triggering controller.abort() without waiting.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  // A fetch that hangs until the AbortSignal fires.
+  globalThis.fetch = (_url, opts) => new Promise((_res, rej) => {
     opts.signal.addEventListener('abort', () => {
       const e = new Error('The operation was aborted');
       e.name = 'AbortError';
       rej(e);
     });
-  }));
-  // Use a 1 ms timeout by temporarily patching the module's timeout.
-  // We trigger the abort by signalling directly — api.js uses a 15 s timer
-  // internally, so we simulate an AbortError from fetch itself.
-  //
-  // To avoid waiting 15 s, we raise the AbortError synchronously on the
-  // first tick after the signal is attached.
-  globalThis.fetch = async (_url, opts) => {
-    // Abort asap by scheduling a microtask.
-    Promise.resolve().then(() => opts.signal.dispatchEvent(new Event('abort')));
-    return new Promise((_res, rej) => {
-      opts.signal.addEventListener('abort', () => {
-        const e = new Error('The operation was aborted');
-        e.name = 'AbortError';
-        rej(e);
-      });
-    });
-  };
-  await assert.rejects(
-    () => api.fetchAccount('GABC', api.HORIZON_MAINNET),
-    (err) => {
-      assert.ok(err.message.includes('timed out'), `got: "${err.message}"`);
-      return true;
-    }
-  );
+  });
+
+  const fetchPromise = api.fetchAccount('GABC', api.HORIZON_MAINNET);
+
+  // Advance the clock by 15000 ms — this fires api.js's setTimeout callback,
+  // which calls controller.abort(), which rejects the fetch promise above.
+  t.mock.timers.tick(15000);
+
+  await assert.rejects(fetchPromise, (err) => {
+    assert.ok(err.message.includes('timed out'), `got: "${err.message}"`);
+    return true;
+  });
 });
 
 test('fetchAccount: non-AbortError network failure throws "Network error"', async () => {

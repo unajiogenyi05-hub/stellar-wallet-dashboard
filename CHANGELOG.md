@@ -8,13 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `tests/api.test.js` (17 tests): covers `src/api.js` — `fetchAccount` success, 404, 429 with and without `Retry-After`, other HTTP errors, `AbortError` timeout, and non-abort network failure; `fetchTransactions` success, `pageUrl` forwarding, 429, and HTTP error; `sorobanRpc` success, 429, HTTP error, generic RPC body error, "not found" body error, and correct JSON-RPC body structure.
+- `tests/api.test.js` (17 tests): covers `src/api.js` — `fetchAccount` success, 404, 429 with and without `Retry-After`, other HTTP errors, `AbortError` timeout via `node:test` mock timers (clock advanced 15000 ms so `api.js`'s own `setTimeout` fires `controller.abort()`), and non-abort network failure; `fetchTransactions` success, `pageUrl` forwarding, 429, and HTTP error; `sorobanRpc` success, 429, HTTP error, generic RPC body error, "not found" body error, and correct JSON-RPC body structure.
 - `tests/app.test.js` (27 tests): covers `src/loadmore.js` (`createLoadMoreSession` mainnet and testnet, `advanceLoadMoreSession` with updated and null cursor); `src/wallet.js` `runWalletSearch` (partial page, full page with and without next link, `fetchAccount` error, `fetchTransactions` error, badge label for mainnet and testnet, `setTxCount`, `renderTransactions` network label) and `runLoadMore` (null session early return, last page, multi-page cursor, fetch error with session preserved, `append=true` with frozen network); `src/soroban.js` `xdrValTypeLabel` (type name, null input, missing type) and `decodeEvent` (SDK absent, topic decoded, value decoded, `fromXDR` throws fallback, HTML-escaped topic, missing fields).
+- `tests/integration.test.js` (4 tests): loads the real `index.html` and `app.js` into jsdom with `fetch` mocked. Covers: search shows results and transaction rows, invalid address shows an error, Load More appends rows, and toggling the network checkbox after a search keeps all Load More explorer links on the original network. These tests fail when the `runWalletSearch` or `runLoadMore` call in `app.js` is removed.
 
 ### Changed
-- `package.json`: `npm test` now includes `tests/api.test.js` and `tests/app.test.js`. Total: 111 tests.
+- `package.json`: `npm test` now includes `tests/api.test.js`, `tests/app.test.js`, and `tests/integration.test.js`. Total: 113 tests.
 
-<!-- 2026-10-09 — PR2 entries below -->
+<!-- 2026-12-23 — PR2 entries below -->
 
 ### Fixed
 - **`src/soroban.js` `decodeXdrEntry`: decode errors misreported as "SDK not loaded"** — the outer `catch` block returned `"(SDK not loaded) …"` even when `window.StellarSdk` was present and `fromXDR` simply threw on malformed XDR. Changed to `"(decode error) …"` so the two failure modes are distinguishable. The SDK-absent early-return is unchanged.
@@ -23,13 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `src/loadmore.js`: pure module for per-search Load-More state (`createLoadMoreSession`, `advanceLoadMoreSession`). Freezes `network` at construction time.
 - `src/wallet.js`: pure async functions `runWalletSearch` and `runLoadMore` with all I/O injected. `runWalletSearch` derives `network` before any `await`; `runLoadMore` reads `session.network`, never the live `horizonUrl`.
-- `tests/fixes.test.js` (7 tests): 2 for `decodeXdrEntry` (SDK-present bad XDR fails before fix; SDK-absent path unchanged), 5 for the network-freeze fix. The two "buggy pattern" tests inline the old live-variable-after-await pattern and assert it produces the wrong network, explicitly proving the bug. The "runWalletSearch/runLoadMore" tests confirm the fix produces the correct network under the same toggle scenarios (case a: toggle during fetch; case b: toggle between search and Load More; testnet→mainnet toggle variant).
+- `tests/fixes.test.js` (5 tests): 2 for `decodeXdrEntry` (SDK-present bad XDR produces "decode error", not "SDK not loaded"; SDK-absent path unchanged), 3 for the network-freeze fix (`runWalletSearch` preserves mainnet when `horizonUrl` changes during fetch; `runLoadMore` reads `session.network` after toggle; testnet search stays testnet when toggled to mainnet).
 
 ### Changed
 - `app.js`: delegates `lookupWallet` and `loadMoreTransactions` to `runWalletSearch`/`runLoadMore` from `src/wallet.js`. Removed `TX_PAGE_SIZE`, `createLoadMoreSession`, `advanceLoadMoreSession` imports (now internal to `wallet.js`/`loadmore.js`).
 - `package.json`: `npm test` now includes `tests/fixes.test.js`.
 
-<!-- 2026-10-09 — PR1 entries below -->
+<!-- 2026-12-23 — PR1 entries below -->
 
 ### Added
 - `src/strkey.js`: extracted `crc16xmodem`, `strKeyToBytes`, and `buildContractInstanceKey` from `app.js` into a dedicated module. These are pure functions with no DOM or network dependency.
