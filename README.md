@@ -94,23 +94,31 @@ required by the dashboard. The dashboard is read-only and never interacts with
 any deployed contract.
 
 The contract is a counter with:
-- **Instance storage** for the admin address (tied to contract lifetime)
-- **Persistent storage** for the counter value (survives TTL extension cycles)
+- **Instance storage** for the admin address (set at deploy time by `__constructor`)
+- **Persistent storage** for the counter value (survives TTL cycles)
 - **Events** emitted on `increment` and `reset`
-- `require_auth` on every call that changes state
-- TTL extension on every write (~24 h, 17 280 ledgers)
-- Typed errors (`NotInitialized`, `Overflow`, `Unauthorized`)
+- `require_auth` on every call that changes state; non-admin callers are rejected
+  by the host before Rust code runs — there is no `Unauthorized` error
+- TTL extension on every write: threshold ~60 days, extend-to ~180 days
+  (sized against mainnet `min_persistent_ttl` = 2,073,600 ledgers and
+  `max_entry_ttl` = 3,110,400 ledgers, per the
+  [Stellar resource limits docs](https://developers.stellar.org/docs/networks/resource-limits-fees),
+  read 2026-12-03)
+- Typed errors (`Overflow` only)
 
-It uses `soroban-sdk 30.1.0` (latest stable at the time of writing).
-Rust unit tests cover every function, including unauthorised calls, error cases,
-and emitted events.
+It uses `soroban-sdk 30.1.0` and `stellar-cli 30.1.0` (pinned to match).
+Rust unit tests cover every function, including the non-admin-rejected case,
+error cases, and emitted events.
 
 ```bash
 cd contracts/demo-counter
-cargo test          # run unit tests
-cargo build         # native build
-cargo build --release --target wasm32-unknown-unknown  # WASM build
+cargo test                   # run unit tests
+cargo fmt --check            # check formatting
+cargo clippy -- -D warnings  # lint
+stellar contract build       # WASM build (requires stellar-cli 30.1.0 on PATH)
 ```
+
+Install stellar-cli 30.1.0 from the [GitHub releases page](https://github.com/stellar/stellar-cli/releases/tag/v30.1.0) (pre-built binary, no Rust compilation needed).
 
 ---
 
@@ -151,7 +159,7 @@ stellar-wallet-dashboard/
 ├── .htmlvalidate.json
 └── .github/
     └── workflows/
-        ├── ci.yml          # ESLint + html-validate + JS tests + Rust checks + WASM build
+        ├── ci.yml          # ESLint + html-validate + JS tests + Rust checks (fmt, clippy, test, WASM via stellar contract build)
         └── pages.yml       # Deploy to GitHub Pages on push to main
 ```
 
@@ -172,10 +180,10 @@ npm run lint
 # Validate HTML
 npx html-validate index.html
 
-# Demo contract (requires Rust stable + wasm32-unknown-unknown target)
+# Demo contract (requires Rust stable + stellar-cli 30.1.0)
 cd contracts/demo-counter
 cargo test
-cargo build --release --target wasm32-unknown-unknown
+stellar contract build
 ```
 
 ---

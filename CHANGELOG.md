@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `contracts/demo-counter/src/lib.rs`:
+  - Replaced `init` with `__constructor` — the admin is now set at deploy time
+    by the host and cannot be re-set.
+  - Removed `Error::NotInitialized` and `Error::Unauthorized`; the only error
+    is `Error::Overflow`.  `reset` no longer returns `Unauthorized`:
+    `require_auth` on the stored admin address rejects non-admin callers at the
+    host level before Rust code runs.
+  - TTL constants corrected against the mainnet network settings published at
+    <https://developers.stellar.org/docs/networks/resource-limits-fees>
+    (read 2026-12-03, Protocol 30): `min_persistent_ttl` = 2,073,600 ledgers
+    (~120 days), `max_entry_ttl` = 3,110,400 ledgers (~180 days).
+    `TTL_THRESHOLD` is now 1,036,800 (~60 days, half the minimum persistent
+    TTL) and `TTL_EXTEND_TO` is 3,110,400 (~180 days, the network maximum),
+    so an extension only fires when necessary and always reaches the maximum.
+    The previous "24 h / 17 280 ledgers" wording was the minimum *temporary*
+    TTL, not the persistent minimum; it is removed.
+  - Test count: 17 (down from 20; init-related tests replaced by constructor
+    tests, `NotInitialized` tests removed, `test_reset_non_admin_rejected`
+    added).
+- `.github/workflows/ci.yml`: WASM build step now uses `stellar contract build`
+  (stellar-cli 30.1.0, pinned to match soroban-sdk 30.1.0) instead of
+  `cargo build --release --target wasm32v1-none` with a manual
+  `STELLAR_CLI_VERSION` env var.  stellar-cli sets the version gate itself.
+- `README.md`: updated Demo Contract section and development commands to use
+  `stellar contract build`; removed all `wasm32-unknown-unknown` and
+  `wasm32v1-none` mentions; corrected TTL wording; fixed error list.
+
+<!-- 2026-12-23 -->
+
 ### Added
 - `contracts/demo-counter/`: demo Soroban counter contract (Rust, `soroban-sdk 30.1.0`). **Not audited. Not required by the dashboard.** The dashboard is read-only and never interacts with any deployed contract. The contract demonstrates persistent storage (counter value), instance storage (admin address), typed errors (`NotInitialized`, `Overflow`, `Unauthorized`), `require_auth` on every state-changing call, TTL extension on every write (~24 h, 17 280 ledgers), and events emitted via `#[contractevent]` on `increment` and `reset`.
 - 20 Rust unit tests in `contracts/demo-counter/src/lib.rs` covering every function: success paths, `NotInitialized` / `Overflow` / `Unauthorized` error cases, emitted events, auth record verification, and the `u64::MAX` overflow edge case.
