@@ -69,14 +69,19 @@ log "Admin address: $ADMIN_ADDRESS"
 # ── 3. fund ───────────────────────────────────────────────────────────────────
 
 log "Funding via Friendbot…"
-FUND_RESP="$(curl -fsSL --max-time 30 \
+# Use --no-fail (-sL only, no -f) so an HTTP 400 "already funded" response
+# does not make curl exit non-zero and trip set -e.
+FUND_RESP="$(curl -sSL --max-time 30 \
     "https://friendbot.stellar.org/?addr=${ADMIN_ADDRESS}")"
-# Friendbot returns {"hash":...} on success or {"detail":"..."} if already funded
 if echo "$FUND_RESP" | grep -q '"hash"'; then
     FUND_HASH="$(echo "$FUND_RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['hash'])")"
     log "  funded, tx hash: $FUND_HASH"
+elif echo "$FUND_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); exit(0 if 'createAccountAlreadyExist' in d.get('detail','') or 'already' in str(d).lower() else 1)" 2>/dev/null; then
+    log "  account already funded, continuing"
 else
-    log "  account may already be funded ($(echo "$FUND_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('detail','unknown'))" 2>/dev/null || echo 'non-JSON response'))"
+    # Unexpected response — log it and treat as fatal
+    log "  unexpected Friendbot response: $FUND_RESP"
+    fail "Friendbot returned an unexpected response (see above)"
 fi
 
 # ── 4. deploy ─────────────────────────────────────────────────────────────────
