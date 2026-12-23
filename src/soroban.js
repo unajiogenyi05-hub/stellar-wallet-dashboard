@@ -12,7 +12,8 @@
  *   scVal.instance          → ScContractInstance (when type='contractInstance')
  *   instance.executable     → ScContractExecutable
  *   executable.type         → 'contractExecutableWasm' | 'contractExecutableStellarAsset'
- *   executable.wasmHash     → Uint8Array (when type='contractExecutableWasm')
+ *   executable.wasmHash     → Hash object (when type='contractExecutableWasm')
+ *   executable.wasmHash.value → Uint8Array of the 32 raw bytes
  */
 
 import { escapeHtml, formatNative, truncateMiddle } from './utils.js';
@@ -76,7 +77,8 @@ export function decodeXdrEntry(xdrBase64, entryType) {
             const exec = instance.executable;
             const isStellarAsset = !!(exec && exec.type === 'contractExecutableStellarAsset');
             if (exec && exec.type === 'contractExecutableWasm' && exec.wasmHash) {
-              wasmHash = Array.from(exec.wasmHash)
+              // exec.wasmHash is a Hash object; the raw bytes are in exec.wasmHash.value
+              wasmHash = Array.from(exec.wasmHash.value)
                 .map((b) => b.toString(16).padStart(2, '0'))
                 .join('');
             }

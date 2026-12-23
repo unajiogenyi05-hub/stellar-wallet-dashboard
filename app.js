@@ -245,8 +245,10 @@ async function inspectContract() {
       );
       if (isStellarAsset) {
         contractWasmHash.textContent = 'Built-in Stellar asset contract (no wasm)';
-      } else {
+      } else if (typeof window !== 'undefined' && !window.StellarSdk) {
         contractWasmHash.textContent = '(SDK not loaded — XDR decode unavailable)';
+      } else {
+        contractWasmHash.textContent = '(wasm hash could not be decoded)';
       }
     }
 
