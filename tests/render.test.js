@@ -285,6 +285,53 @@ test('renderTransactions: hostile tx hash is set as textContent, no injected nod
   assert.ok(!link.innerHTML.includes('<img'), 'link innerHTML must not contain <img');
 });
 
+test('renderTransactions: operation count is shown in .tx-ops', () => {
+  el('transactionsList').innerHTML = '';
+  renderTransactions([{
+    successful: true,
+    hash: 'a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0',
+    operation_count: 3,
+    created_at: new Date(Date.now() - 60000).toISOString(),
+  }], false, 'mainnet');
+  const ops = el('transactionsList').querySelector('.tx-ops');
+  assert.ok(ops, '.tx-ops element should exist');
+  assert.ok(ops.textContent.includes('3'), '.tx-ops should include the operation count');
+  assert.ok(ops.textContent.includes('operation'), '.tx-ops should include the word "operation"');
+});
+
+test('renderTransactions: singular operation label for count of 1', () => {
+  el('transactionsList').innerHTML = '';
+  renderTransactions([{
+    successful: true,
+    hash: 'b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1',
+    operation_count: 1,
+    created_at: new Date(Date.now() - 60000).toISOString(),
+  }], false, 'mainnet');
+  const ops = el('transactionsList').querySelector('.tx-ops');
+  assert.ok(ops, '.tx-ops element should exist');
+  assert.ok(ops.textContent.includes('1 operation'), `.tx-ops should read "1 operation"; got "${ops.textContent}"`);
+  assert.ok(!ops.textContent.includes('operations'), '.tx-ops should not say "operations" for a count of 1');
+});
+
+test('renderTransactions: relative timestamp appears in .tx-time', () => {
+  el('transactionsList').innerHTML = '';
+  // 2 minutes ago — timeAgo returns something like "2 minutes ago"
+  const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+  renderTransactions([{
+    successful: true,
+    hash: 'c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2',
+    operation_count: 1,
+    created_at: twoMinutesAgo,
+  }], false, 'mainnet');
+  const time = el('transactionsList').querySelector('.tx-time');
+  assert.ok(time, '.tx-time element should exist');
+  // timeAgo formats recent timestamps as "N seconds ago", "N minutes ago", etc.
+  assert.ok(
+    /ago/i.test(time.textContent),
+    `.tx-time should contain "ago"; got "${time.textContent}"`
+  );
+});
+
 test('renderTransactions: hostile memo_type is set as textContent', () => {
   el('transactionsList').innerHTML = '';
   renderTransactions([{

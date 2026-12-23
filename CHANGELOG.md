@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `scripts/check_claims.sh`: rewritten to parse `docs/claims-audit.md` directly for cited files and test names, using an embedded Python script. No hard-coded lists — adding a new citation to the audit document is automatically enforced on the next CI run. Demonstrates self-checking: renaming a test name in the audit causes the script to exit non-zero.
+- `tests/render.test.js`: three new tests for R6 — `renderTransactions: operation count is shown in .tx-ops`, `renderTransactions: singular operation label for count of 1`, `renderTransactions: relative timestamp appears in .tx-time`. These load the real `src/render.js` and assert that `operation_count` text and a `timeAgo`-formatted timestamp appear in the rendered DOM.
+- `tests/integration.test.js`: four new integration tests — `integration: testnet checkbox sends next search to testnet Horizon` (R9); `integration: contract inspector calls getLedgerEntries RPC method` (R14); `integration: contract inspector calls getEvents for recent events` (R20); `integration: contract inspector renders <details> with "Raw XDR" summary` (R19). All load the real `app.js` with fetch mocked.
+- `tests/wasm-hash.test.js`: one new test for R18 — `decodeXdrEntry (data entry): scValToNative converts i128 value to native bigint string`. Builds real XDR with the installed `@stellar/stellar-sdk` and asserts `scValToNative` produces the native `42` representation for a persistent contractData entry.
+
+### Changed
+- `docs/claims-audit.md`: updated proof entries for R6, R9, R14, R18, R19, R20 to cite the new tests. Removed MANUAL ONLY designation from R19 (now has an automated test). Updated R27 test count from 119 to 127.
+
 ### Changed
 - `README.md` Quick Start: removed `open index.html` instructions — ES modules (`<script type="module">`) fail when loaded from a `file://` URL. The section now requires a local HTTP server and explains why.
 - `CONTRIBUTING.md` Development Setup: replaced "zero build tools / `open index.html`" with the actual workflow (`npm ci`, `npm run dev` / `python3 -m http.server 8080`). Added `npm test`, `npm run lint`, `npx html-validate`, and the Rust checks. Removed `open index.html` for the same reason as above.
