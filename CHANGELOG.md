@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `contracts/demo-counter/`: demo Soroban counter contract (Rust, `soroban-sdk 30.1.0`). **Not audited. Not required by the dashboard.** The dashboard is read-only and never interacts with any deployed contract. The contract demonstrates persistent storage (counter value), instance storage (admin address), typed errors (`NotInitialized`, `Overflow`, `Unauthorized`), `require_auth` on every state-changing call, TTL extension on every write (~24 h, 17 280 ledgers), and events emitted via `#[contractevent]` on `increment` and `reset`.
+- 20 Rust unit tests in `contracts/demo-counter/src/lib.rs` covering every function: success paths, `NotInitialized` / `Overflow` / `Unauthorized` error cases, emitted events, auth record verification, and the `u64::MAX` overflow edge case.
+
+### Changed
+- `.github/workflows/ci.yml`: added `rust-contract` job (`cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, WASM build to `wasm32-unknown-unknown`). The existing JavaScript job is unchanged.
+- `README.md`: added "Demo Contract" section describing the contract as a demo, not audited, not required; updated project structure and development commands.
+
+<!-- 2026-12-23 -->
+
+### Added
 - `tests/api.test.js` (17 tests): covers `src/api.js` — `fetchAccount` success, 404, 429 with and without `Retry-After`, other HTTP errors, `AbortError` timeout via `node:test` mock timers (clock advanced 15000 ms so `api.js`'s own `setTimeout` fires `controller.abort()`), and non-abort network failure; `fetchTransactions` success, `pageUrl` forwarding, 429, and HTTP error; `sorobanRpc` success, 429, HTTP error, generic RPC body error, "not found" body error, and correct JSON-RPC body structure.
 - `tests/app.test.js` (27 tests): covers `src/loadmore.js` (`createLoadMoreSession` mainnet and testnet, `advanceLoadMoreSession` with updated and null cursor); `src/wallet.js` `runWalletSearch` (partial page, full page with and without next link, `fetchAccount` error, `fetchTransactions` error, badge label for mainnet and testnet, `setTxCount`, `renderTransactions` network label) and `runLoadMore` (null session early return, last page, multi-page cursor, fetch error with session preserved, `append=true` with frozen network); `src/soroban.js` `xdrValTypeLabel` (type name, null input, missing type) and `decodeEvent` (SDK absent, topic decoded, value decoded, `fromXDR` throws fallback, HTML-escaped topic, missing fields).
 - `tests/integration.test.js` (4 tests): loads the real `index.html` and `app.js` into jsdom with `fetch` mocked. Covers: search shows results and transaction rows, invalid address shows an error, Load More appends rows, and toggling the network checkbox after a search keeps all Load More explorer links on the original network. These tests fail when the `runWalletSearch` or `runLoadMore` call in `app.js` is removed.
