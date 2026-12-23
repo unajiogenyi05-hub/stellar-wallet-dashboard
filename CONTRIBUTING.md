@@ -39,27 +39,46 @@ Have an idea? Open a **Feature Request** issue. Describe what you want and why i
 
 ## Development Setup
 
-This project requires **zero build tools**. You just need a browser and a text editor.
+The app uses ES modules (`<script type="module">`). Browsers block ES modules loaded from a `file://` URL, so you must serve the files over HTTP.
 
 ```bash
 # 1. Fork the repo on GitHub, then clone your fork
 git clone https://github.com/YOUR_USERNAME/stellar-wallet-dashboard.git
 cd stellar-wallet-dashboard
 
-# 2. Open in your editor
-code .   # VS Code
+# 2. Install dev dependencies (ESLint, html-validate, jsdom, stellar-sdk for tests)
+npm ci
 
-# 3. Open the app in your browser
-open index.html        # macOS
-xdg-open index.html    # Linux
-start index.html       # Windows
-
-# Or run a local server (recommended for development)
-python3 -m http.server 8080
+# 3. Start a local dev server
+npm run dev            # runs: npx serve . --listen 8080
 # then visit http://localhost:8080
+# (or: python3 -m http.server 8080)
+
+# 4. Open in your editor
+code .   # VS Code
 ```
 
-No npm install, no build step, no config files to set up.
+### Running checks before you push
+
+```bash
+# JavaScript unit tests (119 tests; requires Node 22+)
+npm test
+
+# ESLint
+npm run lint
+
+# HTML validation
+npx html-validate index.html
+
+# Demo contract (requires Rust stable + stellar-cli 30.1.0)
+cd contracts/demo-counter
+cargo fmt --check
+cargo clippy -- -D warnings
+cargo test
+stellar contract build
+```
+
+All of these run automatically in CI on every pull request.
 
 ---
 
@@ -74,7 +93,12 @@ No npm install, no build step, no config files to set up.
 
 2. **Make your changes.** Keep them focused — one issue per PR.
 
-3. **Test your changes** by opening `index.html` in a browser and verifying everything works.
+3. **Run the checks** locally before pushing:
+   ```bash
+   npm test
+   npm run lint
+   npx html-validate index.html
+   ```
 
 4. **Commit with a clear message:**
    ```bash
@@ -90,8 +114,8 @@ No npm install, no build step, no config files to set up.
 ### PR Checklist
 
 - [ ] My change is focused (one fix or feature per PR)
-- [ ] I tested the change in a browser
-- [ ] I updated `README.md` if I added a new feature
+- [ ] `npm test`, `npm run lint`, and `npx html-validate index.html` all pass
+- [ ] I updated `README.md` if I added a new feature or changed behaviour
 - [ ] My code follows the style guide below
 - [ ] I referenced the related issue (e.g., `Closes #12`)
 

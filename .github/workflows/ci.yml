@@ -32,6 +32,9 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Check claims (cited files and test names exist)
+        run: bash scripts/check_claims.sh
+
   # ── Rust: fmt, clippy, test, WASM build via stellar contract build ──────────
   rust-contract:
     name: Demo Contract (Rust)

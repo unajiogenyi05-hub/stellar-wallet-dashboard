@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `README.md` Quick Start: removed `open index.html` instructions — ES modules (`<script type="module">`) fail when loaded from a `file://` URL. The section now requires a local HTTP server and explains why.
+- `CONTRIBUTING.md` Development Setup: replaced "zero build tools / `open index.html`" with the actual workflow (`npm ci`, `npm run dev` / `python3 -m http.server 8080`). Added `npm test`, `npm run lint`, `npx html-validate`, and the Rust checks. Removed `open index.html` for the same reason as above.
+- `CONTRIBUTING.md` PR checklist: replaced "I tested the change in a browser" with "`npm test`, `npm run lint`, and `npx html-validate index.html` all pass", matching what CI enforces.
+- `.github/workflows/ci.yml`: added "Check claims" step that runs `bash scripts/check_claims.sh` after `npm test`, so CI fails if a file or test name cited in `docs/claims-audit.md` stops existing.
+
+### Added
+- `docs/claims-audit.md`: audit of every factual claim in `README.md` and `SECURITY.md`. Each claim cites the test name or code location that proves it; claims only verifiable by hand are marked MANUAL ONLY. Claims that lacked proof were reworded or removed (see "Claims changed or removed" table in the document).
+- `scripts/check_claims.sh`: enumerates every file path and test name cited in `docs/claims-audit.md` and exits non-zero if any is missing. Proves both directions: removing a file and renaming a test both cause it to fail.
+- `.github/pull_request_template.md`: PR checklist with `npm test` / `npm run lint` / `html-validate` checkboxes and a `CHANGELOG.md` entry reminder.
+
+### Changed
 - `README.md`: added unaudited-software notice near the top; fixed test count (113 → 119); added missing `src/wallet.js` and `src/loadmore.js` to Project Structure; added missing `tests/wasm-hash.test.js` to Project Structure; added `docs/` and `scripts/` directories to Project Structure; corrected `pages.yml` description from "on push to main" to "after CI succeeds on main (workflow_run trigger)"; updated the Soroban panel note to state it has been verified against the demo-counter contract on testnet and linked `docs/testnet-run.md`.
 - `SECURITY.md`: corrected supported version from `0.1.x` to `1.0.x` (matches `package.json`); added unaudited-software notice at the top.
 
