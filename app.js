@@ -35,74 +35,14 @@ import {
   truncateMiddle,
 } from './src/utils.js';
 
-// ─── Strkey helpers (contract key builder lives here; only needed in app.js) ──
+import {
+  strKeyToBytes,
+  buildContractInstanceKey,
+} from './src/strkey.js';
 
-/**
- * CRC16-XModem checksum used by Stellar strkeys (poly=0x1021, init=0).
- * @param {number[]} bytes
- * @returns {number} 16-bit CRC
- */
-function crc16xmodem(bytes) {
-  let crc = 0;
-  for (const byte of bytes) {
-    crc ^= (byte << 8);
-    for (let i = 0; i < 8; i++) {
-      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
-    }
-  }
-  return crc;
-}
-
-/**
- * Decode a Stellar Strkey (C... contract address) to 32 raw bytes.
- * Validates version byte (0x10), length, and CRC16-XModem checksum.
- * Returns null if invalid.
- * @param {string} strkey
- * @returns {Uint8Array|null}
- */
-function strKeyToBytes(strkey) {
-  if (!strkey || strkey.length !== 56 || strkey[0] !== 'C') return null;
-  const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const str = strkey.toUpperCase();
-  let bits = 0, value = 0;
-  const bytes = [];
-  for (let i = 0; i < str.length; i++) {
-    const idx = ALPHABET.indexOf(str[i]);
-    if (idx === -1) return null;
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 0xff); bits -= 8; }
-  }
-  // 1 version byte (0x10) + 32 data bytes + 2 CRC bytes = 35 bytes
-  if (bytes.length !== 35) return null;
-  if (bytes[0] !== 0x10) return null;
-  const storedCrc = bytes[33] | (bytes[34] << 8);
-  const computedCrc = crc16xmodem(bytes.slice(0, 33));
-  if (storedCrc !== computedCrc) return null;
-  return new Uint8Array(bytes.slice(1, 33));
-}
-
-/**
- * Build the XDR base64 for a LedgerKey.contractData(contractInstance) key.
- * Layout (big-endian, 48 bytes):
- *   [0-3]   LedgerKey discriminant: CONTRACT_DATA = 6
- *   [4-7]   ScAddress discriminant: CONTRACT = 1
- *   [8-39]  32-byte contract hash
- *   [40-43] ScVal discriminant: SCV_LEDGER_KEY_CONTRACT_INSTANCE = 20
- *   [44-47] ContractDataDurability: PERSISTENT = 1
- * @param {Uint8Array} contractHash
- * @returns {string} base64
- */
-function buildContractInstanceKey(contractHash) {
-  const buf = new Uint8Array(48);
-  const view = new DataView(buf.buffer);
-  view.setUint32(0, 6);   // CONTRACT_DATA
-  view.setUint32(4, 1);   // ScAddress::Contract
-  buf.set(contractHash, 8);
-  view.setUint32(40, 20); // SCV_LEDGER_KEY_CONTRACT_INSTANCE
-  view.setUint32(44, 1);  // PERSISTENT
-  return btoa(String.fromCharCode(...buf));
-}
+import {
+  fetchContractEventsLogic,
+} from './src/events.js';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
@@ -367,15 +307,8 @@ async function inspectContract() {
 // ─── Contract Events (4b) ─────────────────────────────────────────────────────
 
 /**
- * ~24-hour ledger window. Stellar closes ~1 ledger every 5 seconds → 17280 per day.
- * @type {number}
- */
-const EVENTS_LEDGER_WINDOW = 17280;
-
-/**
  * Fetch recent contract events and render the newest 10 in the events panel.
- * Calls getLatestLedger first to compute a valid startLedger, fetches up to
- * 200 events (oldest-first due to RPC ordering), then reverses to show newest.
+ * Delegates the fetch/retry algorithm to src/events.js#fetchContractEventsLogic.
  * Runs after ledger entries are shown; errors are non-fatal.
  * @param {string} contractId
  * @param {string} rpcUrl
@@ -390,33 +323,8 @@ async function fetchContractEvents(contractId, rpcUrl, isTestnet) {
     : 'https://stellar.expert/explorer/public';
 
   try {
-    // 1. Get the latest ledger so we can compute a valid startLedger.
-    const ledgerInfo = await sorobanRpc(rpcUrl, 'getLatestLedger', {});
-    const latestSeq = ledgerInfo && ledgerInfo.sequence ? ledgerInfo.sequence : 0;
-
-    // 2. Probe the retention window: try 24h back, fall back to oldestLedger if needed.
-    let startLedger = Math.max(latestSeq - EVENTS_LEDGER_WINDOW, 1);
-
-    // 3. Fetch up to 200 events (RPC returns oldest-first).
-    const result = await sorobanRpc(rpcUrl, 'getEvents', {
-      startLedger,
-      filters: [{ type: 'contract', contractIds: [contractId] }],
-      pagination: { limit: 200 },
-    });
-
-    // 4. If startLedger is before oldestLedger, retry with oldestLedger.
-    const oldestLedger = result && result.oldestLedger;
-    if (oldestLedger && startLedger < oldestLedger) {
-      startLedger = oldestLedger;
-      const retryResult = await sorobanRpc(rpcUrl, 'getEvents', {
-        startLedger,
-        filters: [{ type: 'contract', contractIds: [contractId] }],
-        pagination: { limit: 200 },
-      });
-      renderEvents(retryResult, explorerBase);
-    } else {
-      renderEvents(result, explorerBase);
-    }
+    const { events } = await fetchContractEventsLogic(contractId, sorobanRpc, rpcUrl);
+    renderEvents({ events }, explorerBase);
   } catch (err) {
     const p = document.createElement('p');
     p.style.cssText = 'color:var(--color-text-muted);font-size:0.875rem;';
@@ -427,15 +335,15 @@ async function fetchContractEvents(contractId, rpcUrl, isTestnet) {
 }
 
 /**
- * Render the newest 10 events from a getEvents result into the events panel.
- * @param {object} result - Soroban RPC getEvents result
+ * Render events (already newest-first, already capped at 10) into the
+ * events panel.  The ordering and capping is done by fetchContractEventsLogic
+ * in src/events.js; this function only handles DOM output.
+ * @param {object} result - object with an `events` array
  * @param {string} explorerBase
  */
 function renderEvents(result, explorerBase) {
-  const allEvents = (result && result.events) || [];
-
-  // RPC returns oldest-first; reverse to get newest-first, then take 10.
-  const events = allEvents.slice().reverse().slice(0, 10);
+  // events are already reversed (newest-first) and capped by fetchContractEventsLogic
+  const events = (result && result.events) || [];
 
   contractEventsCount.textContent = `${events.length} shown`;
 

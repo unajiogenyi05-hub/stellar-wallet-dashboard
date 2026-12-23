@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `src/strkey.js`: extracted `crc16xmodem`, `strKeyToBytes`, and `buildContractInstanceKey` from `app.js` into a dedicated module. These are pure functions with no DOM or network dependency.
+- `src/events.js`: extracted the contract-event fetch/retry algorithm (`fetchContractEventsLogic`, `EVENTS_LEDGER_WINDOW`) from `app.js` into a dedicated module. `app.js` now delegates to it.
+- `tests/soroban.test.js`: rewritten to `import` from `src/strkey.js` directly. No copied implementations remain. Added three `crc16xmodem` tests (empty input, single zero byte, round-trip through strkey encoding).
+- `tests/events.test.js`: rewritten to `import` from `src/events.js` directly. No copied implementations remain.
+
+### Changed
+- `app.js`: imports `strKeyToBytes`, `buildContractInstanceKey` from `src/strkey.js` and `fetchContractEventsLogic` from `src/events.js`. The inline copies of those functions are deleted.
+
 <!-- 2026-10-09 -->
 
 ### Fixed
