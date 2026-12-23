@@ -212,3 +212,53 @@ Output:
 [demo] Network     : testnet
 [demo] Admin       : GC2XB7CGZQVKXZU2I3UWEJSHBBQ7JBSNV5NMUOXPNEPB2XELREFXDG2V
 ```
+
+---
+
+## Re-run 1 — 2026-12-23 (already-funded account, fixed Friendbot handling)
+
+Demonstrates the `scripts/demo.sh` fix: account `GC2XB7…` was already funded
+from the original run; the script now logs `account already funded, continuing`
+instead of stopping on the HTTP 400 from Friendbot.
+
+| Step | Tx hash | Ledger | Time (UTC) |
+|------|---------|--------|------------|
+| Deploy | `c56714d237e6ef47becd222b033e4f89543ee5990d217b0d5107fa3a5a0d5a72` | 6398876 | 2026-12-23T09:27:18Z |
+| increment(5)=5 | `47ad28f7ca5d827bc1992a59c8c88e0fb27aa604fe25461502f298dd20d1160f` | 6398877 | 2026-12-23T09:27:23Z |
+| increment(3)=8 | `4dc2c4245d11fa3e1574c408e625651af7a435703066a932d1c8c083f59aa361` | 6398878 | 2026-12-23T09:27:28Z |
+| reset(2)=2 | `d98c882ef3a229ebe2f04c168079e441c10385d28b5ece7cc93bad15779bb3a1` | 6398879 | 2026-12-23T09:27:33Z |
+
+Contract ID: `CCOPPMYOWH6TNP4F2HZJGFGLCRBQY23AFQMOABBTG2CH7SRGKYFCIF4O`
+
+Friendbot step output:
+```
+[demo] Funding via Friendbot…
+[demo]   account already funded, continuing
+```
+
+Final output:
+```
+[demo] All checks passed.
+[demo] Contract ID : CCOPPMYOWH6TNP4F2HZJGFGLCRBQY23AFQMOABBTG2CH7SRGKYFCIF4O
+[demo] Network     : testnet
+[demo] Admin       : GC2XB7CGZQVKXZU2I3UWEJSHBBQ7JBSNV5NMUOXPNEPB2XELREFXDG2V
+```
+
+## Re-run 2 — 2026-12-23 (second consecutive run, account still funded)
+
+| Step | Tx hash | Ledger | Time (UTC) |
+|------|---------|--------|------------|
+| Deploy | `dc62b3bca9726bba7ac3d4fc4b9390969259903fd188b124f9c12ce0c2cfc059` | 6398881 | 2026-12-23T09:27:43Z |
+| increment(5)=5 | `3272d536750c6984df8d7b38b7c283901cb64ead9faa60b363b450ce5d66259a` | 6398882 | 2026-12-23T09:27:48Z |
+| increment(3)=8 | `ee4d44ddf45bc03f905581c1cf63fce6c633d9d87b79f51929caa4d1d8f21c26` | 6398883 | 2026-12-23T09:27:53Z |
+| reset(2)=2 | `e69d09850a55d51f43aec1dcf770e17904ab9c668d13c604bc6d37b708729043` | 6398884 | 2026-12-23T09:27:58Z |
+
+Contract ID: `CB76JSEFVWKX3S4JAXRSRULNQJUF4WKDEPRHKQY5JSTDOAYPVVCQYDKB`
+
+Final output:
+```
+[demo] All checks passed.
+[demo] Contract ID : CB76JSEFVWKX3S4JAXRSRULNQJUF4WKDEPRHKQY5JSTDOAYPVVCQYDKB
+[demo] Network     : testnet
+[demo] Admin       : GC2XB7CGZQVKXZU2I3UWEJSHBBQ7JBSNV5NMUOXPNEPB2XELREFXDG2V
+```
