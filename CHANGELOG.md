@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `README.md`: added unaudited-software notice near the top; fixed test count (113 → 119); added missing `src/wallet.js` and `src/loadmore.js` to Project Structure; added missing `tests/wasm-hash.test.js` to Project Structure; added `docs/` and `scripts/` directories to Project Structure; corrected `pages.yml` description from "on push to main" to "after CI succeeds on main (workflow_run trigger)"; updated the Soroban panel note to state it has been verified against the demo-counter contract on testnet and linked `docs/testnet-run.md`.
+- `SECURITY.md`: corrected supported version from `0.1.x` to `1.0.x` (matches `package.json`); added unaudited-software notice at the top.
+
 ### Fixed
 - `src/soroban.js` `decodeEvent`: Soroban RPC `getEvents` returns `value` as a plain base64 XDR string (e.g. `"AAAABQAAAAAAAAAF"`), not an object with a `.xdr` property. The old code read `event.value.xdr`, which is `undefined` on a string, so `valXdr` was always falsy and every event's value was silently left blank. Fixed in both the SDK-present path (`valXdr` derivation) and the SDK-absent path (`valueRaw` derivation) by checking `typeof event.value === 'string'` first, with a fallback to `event.value.xdr` for any callers that still send the old object shape. Confirmed against a live testnet `getEvents` call on contract `CCH3W2WUSEKFE2VPMJ6B7MG5YBUN36VBSCPKVDCAYELNAXZMSO66RMEN` (ledgers 6399047–6399049, 2026-12-23): `value` field is a plain string in the actual JSON response.
 

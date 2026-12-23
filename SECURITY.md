@@ -1,10 +1,13 @@
 # Security Policy
 
+> **⚠️ UNAUDITED SOFTWARE**  
+> This project has not undergone a formal security audit. It is provided as-is for educational and demonstration purposes. Use it at your own risk.
+
 ## Supported Versions
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | ✅ Yes    |
+| 1.0.x   | ✅ Yes    |
 
 ---
 
