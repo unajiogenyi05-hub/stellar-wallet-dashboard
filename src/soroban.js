@@ -147,7 +147,11 @@ export function decodeEvent(event) {
     const topicRaw = Array.isArray(event.topic)
       ? event.topic.map((t) => truncateMiddle(t, 12, 12)).join(', ')
       : String(event.topic || '');
-    const valueRaw = truncateMiddle((event.value && event.value.xdr) || '', 20, 20);
+    // Soroban RPC returns value as a plain base64 XDR string (not {xdr:…}).
+    const valueXdr = typeof event.value === 'string'
+      ? event.value
+      : (event.value && event.value.xdr) || '';
+    const valueRaw = truncateMiddle(valueXdr, 20, 20);
     return {
       contractId,
       type,
@@ -174,7 +178,10 @@ export function decodeEvent(event) {
 
   let valueStr = '';
   try {
-    const valXdr = event.value && event.value.xdr;
+    // Soroban RPC returns value as a plain base64 XDR string (not {xdr:…}).
+    const valXdr = typeof event.value === 'string'
+      ? event.value
+      : (event.value && event.value.xdr) || '';
     if (valXdr) {
       const val = sdk.xdr.ScVal.fromXDR(valXdr, 'base64');
       valueStr = formatNative(sdk.scValToNative(val));
