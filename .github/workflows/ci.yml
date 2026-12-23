@@ -56,9 +56,12 @@ jobs:
         # stellar contract build calls the CLI's own build pipeline, which sets
         # STELLAR_CLI_VERSION automatically — no manual env var needed.
         run: |
-          curl -sL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION_PIN}/stellar-cli-${STELLAR_CLI_VERSION_PIN}-x86_64-unknown-linux-gnu.tar.gz" \
+          set -o pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION_PIN}/stellar-cli-${STELLAR_CLI_VERSION_PIN}-x86_64-unknown-linux-gnu.tar.gz" \
             | tar -xz -C "$HOME/.local/bin" stellar
-          stellar --version
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/stellar" --version
 
       - name: Cache Cargo registry
         uses: actions/cache@v4

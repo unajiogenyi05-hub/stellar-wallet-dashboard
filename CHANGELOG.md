@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `.github/workflows/ci.yml` "Install stellar-cli" step: added `mkdir -p "$HOME/.local/bin"` before extracting the binary so the directory is guaranteed to exist; added `echo "$HOME/.local/bin" >> "$GITHUB_PATH"` to register the folder on the PATH for all subsequent steps and confirmed the install with `"$HOME/.local/bin/stellar" --version`; switched from `curl -sL` to `curl -fsSL` with `set -o pipefail` so a failed download exits non-zero immediately instead of silently piping an error page into `tar`.
+
+<!-- 2026-12-23 -->
+
 ### Changed
 - `contracts/demo-counter/src/lib.rs`:
   - Replaced `init` with `__constructor` — the admin is now set at deploy time
