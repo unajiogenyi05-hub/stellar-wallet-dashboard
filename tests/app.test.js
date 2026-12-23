@@ -380,11 +380,12 @@ test('decodeEvent: SDK absent → topic and value include "SDK not loaded"', asy
   globalThis.window = dom.window;
 
   const { decodeEvent } = await import(moduleUrl('../src/soroban.js'));
+  // value is a plain base64 string — the real Soroban RPC wire format.
   const result = decodeEvent({
     contractId: 'CABC',
     type: 'contract',
     topic: ['dGVzdA=='],            // base64("test")
-    value: { xdr: 'dGVzdA==' },
+    value: 'dGVzdA==',
   });
   assert.ok(result.topic.includes('SDK not loaded'), `topic: "${result.topic}"`);
   assert.ok(result.value.includes('SDK not loaded'), `value: "${result.value}"`);
@@ -427,11 +428,12 @@ test('decodeEvent: SDK present, value decoded via scValToNative', async () => {
   globalThis.window = dom.window;
 
   const { decodeEvent } = await import(moduleUrl('../src/soroban.js'));
+  // value is a plain base64 string — the real Soroban RPC wire format.
   const result = decodeEvent({
     contractId: 'CABC',
     type: 'contract',
     topic: [],
-    value: { xdr: 'dGVzdA==' },
+    value: 'dGVzdA==',
   });
   assert.ok(result.value.includes('1000'), `value should include decoded number; got: "${result.value}"`);
 });
@@ -495,3 +497,83 @@ test('decodeEvent: missing topic/value fields do not throw', async () => {
   assert.equal(typeof result.topic, 'string');
   assert.equal(typeof result.value, 'string');
 });
+
+// ── decodeEvent: real Soroban RPC wire format (SDK-built XDR) ─────────────────
+//
+// Soroban RPC getEvents returns "value" as a plain base64 XDR string, not an
+// object with an .xdr property.  Confirmed against a live testnet getEvents
+// call on contract CCH3W2WUSEKFE2VPMJ6B7MG5YBUN36VBSCPKVDCAYELNAXZMSO66RMEN
+// (ledgers 6399047–6399049):
+//
+//   { "topic": ["AAAADwAAAAlpbmNyZW1lbnQAAAA="],
+//     "value": "AAAABQAAAAAAAAAF" }   ← plain string, not {xdr:"…"}
+//
+// decodeEvent used to read event.value.xdr, which is undefined on a string,
+// so the value XDR was silently skipped and every event showed a blank value.
+
+test('decodeEvent: real RPC wire format — value is a plain base64 string, topic and value decoded', async () => {
+  // This test fails on the unfixed code because event.value.xdr is undefined
+  // when event.value is a string, so valXdr is falsy and valueStr stays "".
+  const SDK = require('@stellar/stellar-sdk');
+
+  const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+  dom.window.StellarSdk = SDK;
+  globalThis.window = dom.window;
+
+  const { decodeEvent } = await import(moduleUrl('../src/soroban.js'));
+
+  // Build real XDR with the installed SDK — no hand-made mock objects.
+  // topic: ScvSymbol("increment"), value: ScvU64(5) — matches ledger 6399047.
+  const topicXdr  = SDK.xdr.ScVal.scvSymbol('increment').toXDR('base64');
+  const valueXdr  = SDK.xdr.ScVal.scvU64(5n).toXDR('base64');
+
+  const result = decodeEvent({
+    contractId: 'CCH3W2WUSEKFE2VPMJ6B7MG5YBUN36VBSCPKVDCAYELNAXZMSO66RMEN',
+    type: 'contract',
+    topic: [topicXdr],
+    value: valueXdr,            // ← plain string, the real wire format
+  });
+
+  // topic must decode to the symbol name
+  assert.ok(
+    result.topic.includes('increment'),
+    `topic should include "increment"; got: "${result.topic}"`
+  );
+
+  // value must decode to the number — fails on unfixed code (valueStr stays "")
+  assert.ok(
+    result.value !== '',
+    `value must not be empty; on unfixed code event.value.xdr is undefined so value is always blank`
+  );
+  assert.ok(
+    result.value.includes('5'),
+    `value should include "5"; got: "${result.value}"`
+  );
+});
+
+test('decodeEvent: legacy {xdr:"…"} shape still handled as a fallback', async () => {
+  // Some callers or cached responses may still send the old object shape.
+  // The fix retains support: if event.value is not a string, fall back to
+  // event.value.xdr.
+  const SDK = require('@stellar/stellar-sdk');
+
+  const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
+  dom.window.StellarSdk = SDK;
+  globalThis.window = dom.window;
+
+  const { decodeEvent } = await import(moduleUrl('../src/soroban.js'));
+
+  const topicXdr = SDK.xdr.ScVal.scvSymbol('reset').toXDR('base64');
+  const valueXdr = SDK.xdr.ScVal.scvU64(2n).toXDR('base64');
+
+  const result = decodeEvent({
+    contractId: 'CCH3W2WUSEKFE2VPMJ6B7MG5YBUN36VBSCPKVDCAYELNAXZMSO66RMEN',
+    type: 'contract',
+    topic: [topicXdr],
+    value: { xdr: valueXdr },   // ← old object shape
+  });
+
+  assert.ok(result.topic.includes('reset'),  `topic: "${result.topic}"`);
+  assert.ok(result.value.includes('2'),      `value: "${result.value}"`);
+});
+
