@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `tests/api.test.js` (17 tests): covers `src/api.js` — `fetchAccount` success, 404, 429 with and without `Retry-After`, other HTTP errors, `AbortError` timeout, and non-abort network failure; `fetchTransactions` success, `pageUrl` forwarding, 429, and HTTP error; `sorobanRpc` success, 429, HTTP error, generic RPC body error, "not found" body error, and correct JSON-RPC body structure.
+- `tests/app.test.js` (27 tests): covers `src/loadmore.js` (`createLoadMoreSession` mainnet and testnet, `advanceLoadMoreSession` with updated and null cursor); `src/wallet.js` `runWalletSearch` (partial page, full page with and without next link, `fetchAccount` error, `fetchTransactions` error, badge label for mainnet and testnet, `setTxCount`, `renderTransactions` network label) and `runLoadMore` (null session early return, last page, multi-page cursor, fetch error with session preserved, `append=true` with frozen network); `src/soroban.js` `xdrValTypeLabel` (type name, null input, missing type) and `decodeEvent` (SDK absent, topic decoded, value decoded, `fromXDR` throws fallback, HTML-escaped topic, missing fields).
+
+### Changed
+- `package.json`: `npm test` now includes `tests/api.test.js` and `tests/app.test.js`. Total: 111 tests.
+
+<!-- 2026-10-09 — PR2 entries below -->
+
 ### Fixed
 - **`src/soroban.js` `decodeXdrEntry`: decode errors misreported as "SDK not loaded"** — the outer `catch` block returned `"(SDK not loaded) …"` even when `window.StellarSdk` was present and `fromXDR` simply threw on malformed XDR. Changed to `"(decode error) …"` so the two failure modes are distinguishable. The SDK-absent early-return is unchanged.
 - **Network snapshot in `lookupWallet`**: `app.js` previously read `horizonUrl` in multiple places after `Promise.all` resolved, so toggling the checkbox during a pending fetch or between search and Load More could corrupt the badge, explorer links, and Load-More session network. Extracted search and Load-More flow into `src/wallet.js` (`runWalletSearch`, `runLoadMore`), which derives the `network` label from the passed-in `horizonUrl` value before any `await`. `app.js` passes the value at call time, making the snapshot implicit and impossible to race.
