@@ -262,3 +262,37 @@ Final output:
 [demo] Network     : testnet
 [demo] Admin       : GC2XB7CGZQVKXZU2I3UWEJSHBBQ7JBSNV5NMUOXPNEPB2XELREFXDG2V
 ```
+
+---
+
+## Run 2026-12-23 — cursor fix proof
+
+Deployed to prove that `fetchContractEventsLogic` with the corrected cursor
+logic (read `result.cursor`, not event cursor) finds all 3 events that the
+old code missed.
+
+| Field | Value |
+|-------|-------|
+| Contract ID | `CCH3W2WUSEKFE2VPMJ6B7MG5YBUN36VBSCPKVDCAYELNAXZMSO66RMEN` |
+| Admin | `GC2XB7CGZQVKXZU2I3UWEJSHBBQ7JBSNV5NMUOXPNEPB2XELREFXDG2V` |
+
+| Step | Tx hash | Ledger | Time (UTC) |
+|------|---------|--------|------------|
+| Deploy | `ac56df5fc7ef70d27d1186da7e0ddd7aca3bb90dfc5408c4386f26a84f3fe3fa` | 6399046 | 2026-12-23T09:41:28Z |
+| increment(5)=5 | `5d1901cb73525cdf88644ede56c583944cc03b9447e2c64199f7be647a79d3b6` | 6399047 | 2026-12-23T09:41:33Z |
+| increment(3)=8 | `0eecf4ae000ed13b6cd5fa52a6aaf3e467c49d73d933236e6d98ca1bd8a117c9` | 6399048 | 2026-12-23T09:41:38Z |
+| reset(2)=2 | `17fff6eb5d6a61b261ebc852cc76aba4af08d90d7468d0030946d2b980673835` | 6399049 | 2026-12-23T09:41:43Z |
+
+`fetchContractEventsLogic` output (called with real `sorobanRpc`, `startLedgerUsed: 6381770`):
+
+```
+Number of events returned: 3
+  {"ledger":6399049,"type":"contract","id":"0027483706180583424-0000000000"}
+  {"ledger":6399048,"type":"contract","id":"0027483701885612032-0000000000"}
+  {"ledger":6399047,"type":"contract","id":"0027483697590620160-0000000000"}
+```
+
+Events are returned newest-first. The three events (two increments, one reset)
+were all in the second scan page — ledger 6399047 is 7277 ledgers above the
+boundary of the first 10 000-ledger page (which ended at ledger 6391769).
+PR 37's code returned 0 events for this contract; the fixed code returns 3.
