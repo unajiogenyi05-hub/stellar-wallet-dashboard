@@ -120,8 +120,9 @@ export function decodeXdrEntry(xdrBase64, entryType) {
       return { decoded: truncateMiddle(xdrBase64, 30, 30), wasmHash, isStellarAsset: false };
     }
   } catch (_) {
+    // The SDK is present (we checked above) but fromXDR threw on the data.
     return {
-      decoded: `(SDK not loaded) ${truncateMiddle(xdrBase64, 30, 30)}`,
+      decoded: `(decode error) ${truncateMiddle(xdrBase64, 30, 30)}`,
       wasmHash: null,
       isStellarAsset: false,
     };
