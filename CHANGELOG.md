@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `.github/workflows/pages.yml`: the previous workflow ran build and deploy in a single job triggered on `push` to `main`, so a push that broke CI could deploy a broken build. Replaced with two jobs — `build` (checkout, configure-pages, upload-pages-artifact) and `deploy` (needs: build, deploy-pages) — triggered by `workflow_run` on the `CI` workflow completing with `conclusion == 'success'`. The checkout step pins to `github.event.workflow_run.head_sha` so the deployed files are exactly the commit CI verified. `workflow_dispatch` is kept for manual runs; the `if` condition allows it through because there is no `workflow_run.conclusion` on a manual trigger.
+
+### Fixed
 - `src/events.js` `fetchContractEventsLogic`: PR 37's pagination fix read the cursor from the last event in each page. The real Soroban RPC puts the cursor on `result.cursor` (a top-level field); events carry no cursor field. When a page is empty — the common case when events exist only near the tip of a 17 280-ledger window — there is no last event and PR 37's code stopped immediately, still returning 0 events. Fixed by reading `result.cursor` instead, decoding the ledger it represents (`BigInt(cursor.split('-')[0]) >> 32n`), and continuing to fetch cursor pages until that ledger reaches `latestLedger` or the cursor stops advancing. The exported helper `cursorToLedger(cursor)` performs the decode. Proved on testnet: `fetchContractEventsLogic` called against contract `CCH3W2WUSEKFE2VPMJ6B7MG5YBUN36VBSCPKVDCAYELNAXZMSO66RMEN` (deployed 2026-12-23, ledger 6399046) returned **3 events** (two increments at ledgers 6399047–6399048, one reset at ledger 6399049).
 - `docs/testnet-run.md`: appended the 2026-12-23 run that proved the fix (contract `CCH3W2…`, ledgers 6399046–6399049, `fetchContractEventsLogic` returned 3 events).
 
