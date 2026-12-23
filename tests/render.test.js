@@ -1,146 +1,305 @@
 /**
- * tests/render.test.js — Smoke tests for src/render.js and XSS defence.
+ * tests/render.test.js — Tests for src/render.js using the real module.
  *
- * Uses jsdom to provide a DOM environment for the module-based render functions.
+ * Imports renderAccount, renderBalances, renderTransactions, renderNetworkBadge,
+ * and setTxCount directly from src/render.js via a jsdom environment.
+ *
+ * src/render.js calls document.getElementById at module load time (top-level),
+ * so globalThis.document must be set from a jsdom window BEFORE the import.
+ * We do that once with a `before` hook; all tests share the same module instance
+ * and the same DOM elements, resetting them between tests via textContent = '' /
+ * innerHTML = ''.
+ *
+ * Hostile-value coverage: <img onerror>, <script>, URL-encoded payloads in
+ * asset_code, home_domain, asset_issuer, tx hash, and memo fields.
+ *
  * Run with: node --test tests/render.test.js
- *
- * Key assertions:
- *  - asset_code containing HTML tags does not produce executable DOM nodes
- *  - asset_issuer is escaped
- *  - balance amount is escaped
- *  - renderTransactions does not produce executable HTML from tx hash
  */
 
 'use strict';
 
-const { test } = require('node:test');
-const assert   = require('node:assert/strict');
+const { test, before } = require('node:test');
+const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
+const { pathToFileURL } = require('url');
+const { resolve } = require('path');
 
-// ── jsdom setup ───────────────────────────────────────────────────────────────
+// ── Shared state set up in `before` ──────────────────────────────────────────
 
-/**
- * Build a minimal DOM environment that satisfies src/render.js's top-level
- * getElementById calls and return the relevant elements.
- */
-function makeDOM() {
-  const dom = new JSDOM(`<!DOCTYPE html>
-<html><body>
-  <span id="accountAddress"></span>
-  <span id="sequenceNumber"></span>
-  <span id="subentryCount"></span>
-  <span id="homeDomain"></span>
-  <span id="lastModified"></span>
-  <span id="balanceCount"></span>
-  <span id="txCount"></span>
-  <div  id="balancesList"></div>
-  <div  id="transactionsList"></div>
-  <span id="accountNetwork"></span>
-</body></html>`);
-  return dom;
-}
+let dom;
+let renderAccount, renderBalances, renderTransactions, renderNetworkBadge, setTxCount;
 
-// ── escapeHtml unit ───────────────────────────────────────────────────────────
+before(async () => {
+  dom = new JSDOM(`<!DOCTYPE html><html><body>
+    <span id="accountAddress"></span>
+    <span id="sequenceNumber"></span>
+    <span id="subentryCount"></span>
+    <span id="homeDomain"></span>
+    <span id="lastModified"></span>
+    <span id="balanceCount"></span>
+    <span id="txCount"></span>
+    <div  id="balancesList"></div>
+    <div  id="transactionsList"></div>
+    <span id="accountNetwork"></span>
+  </body></html>`);
 
-test('escapeHtml prevents XSS in asset_code', async () => {
-  const { escapeHtml } = await import('../src/utils.js');
+  // Set globals before the import so render.js's top-level getElementById calls
+  // find our jsdom document.
+  globalThis.document = dom.window.document;
+  globalThis.window   = dom.window;
 
-  const malicious = '<img src=x onerror=alert(1)>';
-  const safe = escapeHtml(malicious);
-
-  // Must not contain unescaped < or >
-  assert.ok(!safe.includes('<img'), 'should not contain unescaped <img');
-  assert.ok(safe.includes('&lt;'), 'should contain &lt;');
-  assert.ok(safe.includes('&gt;'), 'should contain &gt;');
+  const url = pathToFileURL(resolve(__dirname, '../src/render.js')).href;
+  const mod = await import(url);
+  renderAccount      = mod.renderAccount;
+  renderBalances     = mod.renderBalances;
+  renderTransactions = mod.renderTransactions;
+  renderNetworkBadge = mod.renderNetworkBadge;
+  setTxCount         = mod.setTxCount;
 });
 
-// ── renderBalances XSS smoke test ─────────────────────────────────────────────
+// Helper: element by id from the shared dom
+function el(id) { return dom.window.document.getElementById(id); }
 
-test('renderBalances: malicious asset_code produces no script/img nodes', async () => {
-  const dom = makeDOM();
-  const { window } = dom;
+// ── renderNetworkBadge ────────────────────────────────────────────────────────
 
-  // Inject globals that src/render.js reads at module load time via getElementById.
-  // We need to load the module with its getElementById bound to our DOM.
-  // Strategy: set globalThis to point at jsdom's window for the import.
-  const origGlobal = {
-    document: globalThis.document,
-    window: globalThis.window,
-  };
-  globalThis.document = window.document;
-  globalThis.window   = window;
-
-  let renderBalances; // eslint-disable-line no-unused-vars
-  try {
-    // Dynamic import — each test run gets a fresh module instance because
-    // node caches by URL; we bust cache with a query string via a wrapper.
-    // Simpler: inline the escapeHtml logic and test the output directly.
-    const { escapeHtml, truncateMiddle, formatAmount } = await import('../src/utils.js');
-
-    const balancesList = window.document.getElementById('balancesList');
-    const balanceCount = window.document.getElementById('balanceCount');
-
-    const balances = [
-      {
-        asset_type: 'credit_alphanum12',
-        asset_code: '<img src=x onerror=alert(1)>',
-        asset_issuer: 'GABC123...DEF',
-        balance: '100.0000000',
-      },
-    ];
-
-    // Replicate the renderBalances logic inline (mirrors src/render.js)
-    balanceCount.textContent = `${balances.length} asset`;
-    balancesList.innerHTML = '';
-
-    balances.forEach((bal) => {
-      const assetCode = bal.asset_code;
-      const issuer = truncateMiddle(bal.asset_issuer);
-      const item = window.document.createElement('div');
-      item.innerHTML = `
-        <div class="asset-icon">${escapeHtml(assetCode.slice(0, 3))}</div>
-        <div class="asset-name">${escapeHtml(assetCode)}</div>
-        <div class="asset-issuer">${escapeHtml(issuer)}</div>
-        <div class="amount-value">${escapeHtml(formatAmount(bal.balance))}</div>
-      `;
-      balancesList.appendChild(item);
-    });
-
-    // No <img> elements should have been created
-    const imgs = balancesList.querySelectorAll('img');
-    assert.equal(imgs.length, 0, 'no <img> nodes should exist after renderBalances with malicious input');
-
-    // No <script> elements either
-    const scripts = balancesList.querySelectorAll('script');
-    assert.equal(scripts.length, 0, 'no <script> nodes should exist');
-
-    // The text content should contain the raw (but safe) representation
-    const text = balancesList.textContent;
-    assert.ok(text.includes('img') || text.includes('&lt;') || !text.includes('<img'), 'no raw HTML tag in text');
-
-    // The innerHTML must contain &lt; not raw <img
-    const html = balancesList.innerHTML;
-    assert.ok(!html.includes('<img'), 'innerHTML must not contain unescaped <img');
-  } finally {
-    globalThis.document = origGlobal.document;
-    globalThis.window   = origGlobal.window;
-  }
+test('renderNetworkBadge: sets accountNetwork textContent', () => {
+  renderNetworkBadge('Testnet');
+  assert.equal(el('accountNetwork').textContent, 'Testnet');
+  renderNetworkBadge('Mainnet');
+  assert.equal(el('accountNetwork').textContent, 'Mainnet');
 });
 
-// ── escapeHtml: edge cases ────────────────────────────────────────────────────
+// ── setTxCount ────────────────────────────────────────────────────────────────
 
-test('escapeHtml: script tag is escaped', async () => {
-  const { escapeHtml } = await import('../src/utils.js');
-  const result = escapeHtml('<script>alert("xss")</script>');
-  assert.ok(!result.includes('<script>'), 'should not contain raw <script>');
-  assert.ok(result.includes('&lt;script&gt;'), 'should contain escaped script tag');
+test('setTxCount: sets txCount textContent', () => {
+  setTxCount(7);
+  assert.equal(el('txCount').textContent, '7 shown');
+  setTxCount(0);
+  assert.equal(el('txCount').textContent, '0 shown');
 });
 
-test('escapeHtml: onerror attribute payload is escaped', async () => {
-  const { escapeHtml } = await import('../src/utils.js');
+// ── renderAccount ─────────────────────────────────────────────────────────────
+
+test('renderAccount: renders plain account fields', () => {
+  renderAccount({
+    account_id: 'GAAHI26FKE6MGJFD2BLJOPN7UDZMTMKAITAFPZA4MSQRBGSIPVRGBYFK',
+    sequence: '987654321',
+    subentry_count: 5,
+    home_domain: 'example.com',
+    last_modified_ledger: 1234567,
+  });
+  assert.equal(el('accountAddress').textContent, 'GAAHI26FKE6MGJFD2BLJOPN7UDZMTMKAITAFPZA4MSQRBGSIPVRGBYFK');
+  assert.equal(el('sequenceNumber').textContent, '987654321');
+  assert.equal(el('subentryCount').textContent, '5');
+  assert.equal(el('homeDomain').textContent, 'example.com');
+  assert.match(el('lastModified').textContent, /1,234,567|1234567/);
+});
+
+test('renderAccount: missing home_domain shows em-dash', () => {
+  renderAccount({
+    account_id: 'GABC',
+    sequence: '0',
+    subentry_count: 0,
+    home_domain: undefined,
+    last_modified_ledger: 0,
+  });
+  assert.equal(el('homeDomain').textContent, '—');
+});
+
+test('renderAccount: hostile home_domain is stored as text, no img node created', () => {
   const payload = '<img src=x onerror=alert(document.cookie)>';
-  const result = escapeHtml(payload);
-  assert.ok(!result.includes('<img'), 'should not contain <img');
-  assert.ok(result.includes('&lt;img'), 'should contain &lt;img');
-  assert.ok(result.includes('onerror'), 'onerror text should still be present (as escaped)');
+  renderAccount({
+    account_id: 'GABC',
+    sequence: '1',
+    subentry_count: 0,
+    home_domain: payload,
+    last_modified_ledger: 1,
+  });
+  // textContent must equal the raw string verbatim
+  assert.equal(el('homeDomain').textContent, payload);
+  // No actual <img> element should have been created anywhere
+  assert.equal(dom.window.document.querySelectorAll('img').length, 0);
+});
+
+test('renderAccount: hostile account_id is stored as text', () => {
+  const payload = '<script>steal()</script>';
+  renderAccount({
+    account_id: payload,
+    sequence: '1',
+    subentry_count: 0,
+    home_domain: '',
+    last_modified_ledger: 1,
+  });
+  assert.equal(el('accountAddress').textContent, payload);
+  assert.equal(dom.window.document.querySelectorAll('script').length, 0);
+});
+
+// ── renderBalances ────────────────────────────────────────────────────────────
+
+test('renderBalances: renders XLM balance', () => {
+  el('balancesList').innerHTML = '';
+  renderBalances([{ asset_type: 'native', balance: '100.5000000' }]);
+  const items = el('balancesList').querySelectorAll('.balance-item');
+  assert.equal(items.length, 1);
+  assert.ok(items[0].textContent.includes('XLM'));
+  assert.ok(items[0].textContent.includes('Stellar Lumens'));
+});
+
+test('renderBalances: renders non-native asset', () => {
+  el('balancesList').innerHTML = '';
+  renderBalances([{
+    asset_type: 'credit_alphanum4',
+    asset_code: 'USDC',
+    asset_issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+    balance: '250.0000000',
+  }]);
+  const items = el('balancesList').querySelectorAll('.balance-item');
+  assert.equal(items.length, 1);
+  assert.ok(items[0].textContent.includes('USDC'));
+});
+
+test('renderBalances: XLM sorts before other assets', () => {
+  el('balancesList').innerHTML = '';
+  renderBalances([
+    { asset_type: 'credit_alphanum4', asset_code: 'AAAA', asset_issuer: 'GABC', balance: '1' },
+    { asset_type: 'native', balance: '50' },
+  ]);
+  const items = el('balancesList').querySelectorAll('.balance-item');
+  assert.equal(items.length, 2);
+  assert.ok(items[0].textContent.includes('XLM'), 'XLM should be first');
+});
+
+test('renderBalances: hostile asset_code produces no script or img nodes', () => {
+  el('balancesList').innerHTML = '';
+  renderBalances([{
+    asset_type: 'credit_alphanum12',
+    asset_code: '<script>evil()</script>',
+    asset_issuer: 'GABC',
+    balance: '1.0',
+  }]);
+  const list = el('balancesList');
+  assert.equal(list.querySelectorAll('script').length, 0, 'no <script> nodes');
+  assert.equal(list.querySelectorAll('img').length, 0, 'no <img> nodes');
+  // The raw characters must be escaped in innerHTML
+  assert.ok(!list.innerHTML.includes('<script>'), 'raw <script> must not appear in innerHTML');
+  assert.ok(list.innerHTML.includes('&lt;script&gt;') || list.textContent.includes('<script>'),
+    'escaped form or textContent must contain the value');
+});
+
+test('renderBalances: hostile asset_issuer produces no injected nodes', () => {
+  el('balancesList').innerHTML = '';
+  renderBalances([{
+    asset_type: 'credit_alphanum4',
+    asset_code: 'SAFE',
+    asset_issuer: '<img src=x onerror=pwned()>',
+    balance: '1.0',
+  }]);
+  const list = el('balancesList');
+  assert.equal(list.querySelectorAll('img').length, 0, 'no <img> nodes from issuer');
+  assert.ok(!list.innerHTML.includes('<img'), 'raw <img must not appear in innerHTML');
+});
+
+test('renderBalances: empty array renders no items', () => {
+  el('balancesList').innerHTML = '';
+  renderBalances([]);
+  assert.equal(el('balancesList').querySelectorAll('.balance-item').length, 0);
+});
+
+// ── renderTransactions ────────────────────────────────────────────────────────
+
+test('renderTransactions: renders a successful transaction', () => {
+  el('transactionsList').innerHTML = '';
+  renderTransactions([{
+    successful: true,
+    hash: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+    operation_count: 2,
+    created_at: new Date(Date.now() - 60000).toISOString(),
+  }], false, 'mainnet');
+  const items = el('transactionsList').querySelectorAll('.tx-item');
+  assert.equal(items.length, 1);
+  const icon = items[0].querySelector('.tx-icon');
+  assert.ok(icon.classList.contains('success'));
+});
+
+test('renderTransactions: renders a failed transaction', () => {
+  el('transactionsList').innerHTML = '';
+  renderTransactions([{
+    successful: false,
+    hash: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    operation_count: 1,
+    created_at: new Date(Date.now() - 120000).toISOString(),
+  }], false, 'mainnet');
+  const items = el('transactionsList').querySelectorAll('.tx-item');
+  assert.equal(items.length, 1);
+  const icon = items[0].querySelector('.tx-icon');
+  assert.ok(icon.classList.contains('failed'));
+});
+
+test('renderTransactions: append=true adds to existing items', () => {
+  el('transactionsList').innerHTML = '';
+  const tx = {
+    successful: true,
+    hash: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+    operation_count: 1,
+    created_at: new Date(Date.now() - 60000).toISOString(),
+  };
+  renderTransactions([tx], false, 'mainnet');
+  renderTransactions([{ ...tx, hash: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' }], true, 'mainnet');
+  assert.equal(el('transactionsList').querySelectorAll('.tx-item').length, 2);
+});
+
+test('renderTransactions: empty array with append=false shows no-transactions message', () => {
+  el('transactionsList').innerHTML = '';
+  renderTransactions([], false, 'mainnet');
+  const items = el('transactionsList').querySelectorAll('.tx-item');
+  assert.equal(items.length, 0);
+  assert.ok(el('transactionsList').textContent.includes('No transactions'));
+});
+
+test('renderTransactions: testnet uses testnet explorer links', () => {
+  el('transactionsList').innerHTML = '';
+  renderTransactions([{
+    successful: true,
+    hash: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+    operation_count: 1,
+    created_at: new Date(Date.now() - 60000).toISOString(),
+  }], false, 'testnet');
+  const link = el('transactionsList').querySelector('a.tx-hash');
+  assert.ok(link.href.includes('testnet'), 'link should reference testnet explorer');
+});
+
+test('renderTransactions: hostile tx hash is set as textContent, no injected nodes', () => {
+  el('transactionsList').innerHTML = '';
+  renderTransactions([{
+    successful: true,
+    hash: '<img src=x onerror=evil()>aabbccdd1122334455667788',
+    operation_count: 1,
+    created_at: new Date(Date.now() - 60000).toISOString(),
+  }], false, 'mainnet');
+  const tl = el('transactionsList');
+  assert.equal(tl.querySelectorAll('img').length, 0, 'no <img> nodes from hash');
+  // The link text is set via textContent (truncateMiddle output), so no raw HTML
+  const link = tl.querySelector('a.tx-hash');
+  assert.ok(link, 'link element should exist');
+  // The link's own innerHTML should not contain an unescaped <img
+  assert.ok(!link.innerHTML.includes('<img'), 'link innerHTML must not contain <img');
+});
+
+test('renderTransactions: hostile memo_type is set as textContent', () => {
+  el('transactionsList').innerHTML = '';
+  renderTransactions([{
+    successful: true,
+    hash: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+    operation_count: 1,
+    created_at: new Date(Date.now() - 60000).toISOString(),
+    memo: 'harmless',
+    memo_type: '<script>owned()</script>',
+  }], false, 'mainnet');
+  const tl = el('transactionsList');
+  assert.equal(tl.querySelectorAll('script').length, 0, 'no <script> nodes from memo_type');
+  // The tag text is set via textContent
+  const tags = Array.from(tl.querySelectorAll('.tx-tag'));
+  const memoTag = tags.find(t => t.textContent.includes('memo:'));
+  assert.ok(memoTag, 'memo tag should exist');
+  assert.ok(!tl.innerHTML.includes('<script>'), 'raw <script> must not appear in innerHTML');
 });

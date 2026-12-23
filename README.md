@@ -97,11 +97,14 @@ stellar-wallet-dashboard/
 │   ├── utils.js            # Pure utility functions (no DOM/network)
 │   ├── api.js              # Horizon and Soroban RPC fetch functions
 │   ├── render.js           # DOM render functions
-│   └── soroban.js          # Contract ID/key helpers, XDR decoding (SDK-dependent)
+│   ├── soroban.js          # XDR decoding helpers (SDK-dependent)
+│   ├── strkey.js           # CRC16, strKeyToBytes, buildContractInstanceKey (pure, no DOM)
+│   └── events.js           # fetchContractEventsLogic, EVENTS_LEDGER_WINDOW (pure, no DOM)
 ├── tests/
 │   ├── utils.test.js       # node:test unit tests for src/utils.js
-│   ├── soroban.test.js     # contract ID decoding and ledger key building
-│   └── render.test.js      # jsdom tests: rendered values are escaped
+│   ├── soroban.test.js     # strKeyToBytes and buildContractInstanceKey (imports src/strkey.js)
+│   ├── render.test.js      # renderAccount, renderBalances, renderTransactions via jsdom (imports src/render.js)
+│   └── events.test.js      # fetchContractEventsLogic fetch/retry algorithm (imports src/events.js)
 ├── README.md
 ├── CHANGELOG.md
 ├── SECURITY.md
@@ -123,7 +126,7 @@ stellar-wallet-dashboard/
 # Install dev tools
 npm ci
 
-# Run unit tests (36 tests; Node 22 or newer)
+# Run unit tests (60 tests; Node 22 or newer)
 npm test
 
 # Lint

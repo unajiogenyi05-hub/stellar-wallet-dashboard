@@ -1,9 +1,8 @@
 /**
  * src/events.js — Contract-event fetch logic for Stellar Wallet Dashboard.
  *
- * Exports the core event-window algorithm so it can be imported directly
- * by both app.js and tests/events.test.js, eliminating the copied
- * implementation that previously lived only in tests/events.test.js.
+ * Exports the core event-window algorithm so it can be imported by both
+ * app.js and tests/events.test.js from the same source of truth.
  *
  * No DOM dependency; callers supply the RPC function and receive the raw
  * result object (rendering is left to app.js).
