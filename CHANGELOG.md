@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `src/loadmore.js`: pure module for per-search Load-More state (`createLoadMoreSession`, `advanceLoadMoreSession`). Freezes `network` at construction time.
 - `src/wallet.js`: pure async functions `runWalletSearch` and `runLoadMore` with all I/O injected. `runWalletSearch` derives `network` before any `await`; `runLoadMore` reads `session.network`, never the live `horizonUrl`.
-- `tests/fixes.test.js` (7 tests): 2 for `decodeXdrEntry` (SDK-present bad XDR fails before fix; SDK-absent path unchanged), 5 for the network-freeze fix. The two "buggy pattern" tests inline the old live-variable-after-await pattern and assert it produces the wrong network, explicitly proving the bug. The "runWalletSearch/runLoadMore" tests confirm the fix produces the correct network under the same toggle scenarios (case a: toggle during fetch; case b: toggle between search and Load More; testnet→mainnet toggle variant).
+- `tests/fixes.test.js` (5 tests): 2 for `decodeXdrEntry` (SDK-present bad XDR, SDK-absent path) and 3 for the network-freeze fix (`runWalletSearch` with toggle during fetch, `runLoadMore` with toggle before Load More, testnet-stays-testnet variant). All import the real source modules and exercise them with injected stubs.
 
 ### Changed
 - `app.js`: delegates `lookupWallet` and `loadMoreTransactions` to `runWalletSearch`/`runLoadMore` from `src/wallet.js`. Removed `TX_PAGE_SIZE`, `createLoadMoreSession`, `advanceLoadMoreSession` imports (now internal to `wallet.js`/`loadmore.js`).
