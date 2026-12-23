@@ -42,20 +42,20 @@ and recent events via the Soroban RPC.
 
 ## Quick Start
 
-No installation needed:
+The app uses ES modules (`<script type="module">`). Browsers block ES modules loaded from a `file://` URL, so you must serve the files over HTTP:
 
 ```bash
 git clone https://github.com/unajiogenyi05-hub/stellar-wallet-dashboard.git
 cd stellar-wallet-dashboard
-open index.html   # macOS
-# or: xdg-open index.html  (Linux)
-```
-
-Or serve locally:
-
-```bash
 python3 -m http.server 8080
 # then visit http://localhost:8080
+```
+
+Alternatively, if you have Node installed:
+
+```bash
+npm ci
+npm start   # runs: npx serve .
 ```
 
 ---
