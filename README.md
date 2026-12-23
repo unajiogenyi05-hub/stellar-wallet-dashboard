@@ -10,6 +10,9 @@ and recent events via the Soroban RPC.
 
 **Live:** https://unajiogenyi05-hub.github.io/stellar-wallet-dashboard/
 
+> **⚠️ UNAUDITED SOFTWARE**  
+> This project has not undergone a formal security audit. It is provided as-is for educational and demonstration purposes. Use it at your own risk. See [SECURITY.md](SECURITY.md) for the full disclaimer.
+
 ---
 
 ## Features
@@ -33,10 +36,7 @@ and recent events via the Soroban RPC.
 - "Recent Events" view using `getEvents`, decoded with the same SDK
 - `(SDK not loaded)` fallback with truncated XDR if the CDN script fails to load
 
-> **Note:** The Soroban panel shows the contract instance entry (not the contract's
-> other storage entries) and decodes XDR client-side. It was tried against one
-> testnet contract (the native XLM contract) and against mocked responses, not against
-> every contract layout; treat it as an inspection tool, not a production data source.
+> **Note:** The Soroban panel shows the contract instance entry and decodes XDR client-side. It has been verified against the demo-counter contract on testnet (contract `CCH3W2WUSEKFE2VPMJ6B7MG5YBUN36VBSCPKVDCAYELNAXZMSO66RMEN`, ledgers 6399046–6399049; see [docs/testnet-run.md](docs/testnet-run.md)) and against mocked responses. Treat it as an inspection tool, not a production data source.
 
 ---
 
@@ -135,7 +135,9 @@ stellar-wallet-dashboard/
 │   ├── render.js           # DOM render functions
 │   ├── soroban.js          # XDR decoding helpers (SDK-dependent)
 │   ├── strkey.js           # CRC16, strKeyToBytes, buildContractInstanceKey (pure, no DOM)
-│   └── events.js           # fetchContractEventsLogic, EVENTS_LEDGER_WINDOW (pure, no DOM)
+│   ├── events.js           # fetchContractEventsLogic, EVENTS_LEDGER_WINDOW (pure, no DOM)
+│   ├── wallet.js           # runWalletSearch, runLoadMore (pure async, I/O injected)
+│   └── loadmore.js         # createLoadMoreSession, advanceLoadMoreSession (pure, no DOM)
 ├── tests/
 │   ├── utils.test.js       # node:test unit tests for src/utils.js
 │   ├── soroban.test.js     # strKeyToBytes and buildContractInstanceKey (imports src/strkey.js)
@@ -144,12 +146,17 @@ stellar-wallet-dashboard/
 │   ├── fixes.test.js       # Regression tests for decodeXdrEntry and network-snapshot bugs
 │   ├── api.test.js         # fetchAccount, fetchTransactions, sorobanRpc (all error paths)
 │   ├── app.test.js         # runWalletSearch, runLoadMore, decodeEvent (src/wallet.js, etc.)
+│   ├── wasm-hash.test.js   # decodeXdrEntry wasm-hash decode with real SDK XDR
 │   └── integration.test.js # jsdom end-to-end: index.html + app.js with fetch mocked
 ├── contracts/
 │   └── demo-counter/       # Demo Soroban contract (Rust, not audited, not required)
 │       ├── Cargo.toml
 │       ├── Cargo.lock
 │       └── src/lib.rs
+├── docs/
+│   └── testnet-run.md      # Verbatim record of testnet runs (WASM build, deploy, increment, reset, events)
+├── scripts/
+│   └── demo.sh             # End-to-end testnet demo script (requires stellar-cli 30.1.0)
 ├── README.md
 ├── CHANGELOG.md
 ├── SECURITY.md
@@ -160,7 +167,7 @@ stellar-wallet-dashboard/
 └── .github/
     └── workflows/
         ├── ci.yml          # ESLint + html-validate + JS tests + Rust checks (fmt, clippy, test, WASM via stellar contract build)
-        └── pages.yml       # Deploy to GitHub Pages on push to main
+        └── pages.yml       # Deploy to GitHub Pages after CI succeeds on main (workflow_run trigger)
 ```
 
 ---
@@ -171,7 +178,7 @@ stellar-wallet-dashboard/
 # Install dev tools
 npm ci
 
-# Run JavaScript unit tests (113 tests; Node 22 or newer)
+# Run JavaScript unit tests (119 tests; Node 22 or newer)
 npm test
 
 # Lint
