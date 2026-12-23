@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `.github/workflows/ci.yml` "Install stellar-cli" step: added `mkdir -p "$HOME/.local/bin"` before extracting the binary so the directory is guaranteed to exist; added `echo "$HOME/.local/bin" >> "$GITHUB_PATH"` to register the folder on the PATH for all subsequent steps and confirmed the install with `"$HOME/.local/bin/stellar" --version`; switched from `curl -sL` to `curl -fsSL` with `set -o pipefail` so a failed download exits non-zero immediately instead of silently piping an error page into `tar`.
 
+### Changed
+- `CHANGELOG.md`: merged the two stale demo-contract "Added"/"Changed" entries (which described the original contract with `NotInitialized`/`Unauthorized` errors, 20 tests, `wasm32-unknown-unknown`, and `~24 h / 17 280 ledger` TTL wording) into a single accurate "Added" entry reflecting the current contract: `__constructor`, one error (`Overflow`), host-level auth rejection, 17 tests, `wasm32v1-none`, `stellar contract build`, and correct Protocol 30 TTL constants. The separate `ci.yml` and `README.md` "Changed" bullets from that same old block are now part of the same consolidated "Added" entry and no longer appear as a redundant second "Changed" block.
+
 <!-- 2026-12-23 -->
 
 ### Changed
@@ -43,11 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- 2026-12-23 -->
 
 ### Added
-- `contracts/demo-counter/`: demo Soroban counter contract (Rust, `soroban-sdk 30.1.0`). **Not audited. Not required by the dashboard.** The dashboard is read-only and never interacts with any deployed contract. The contract demonstrates persistent storage (counter value), instance storage (admin address), typed errors (`NotInitialized`, `Overflow`, `Unauthorized`), `require_auth` on every state-changing call, TTL extension on every write (~24 h, 17 280 ledgers), and events emitted via `#[contractevent]` on `increment` and `reset`.
-- 20 Rust unit tests in `contracts/demo-counter/src/lib.rs` covering every function: success paths, `NotInitialized` / `Overflow` / `Unauthorized` error cases, emitted events, auth record verification, and the `u64::MAX` overflow edge case.
-
-### Changed
-- `.github/workflows/ci.yml`: added `rust-contract` job (`cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, WASM build to `wasm32-unknown-unknown`). The existing JavaScript job is unchanged.
+- `contracts/demo-counter/`: demo Soroban counter contract (Rust, `soroban-sdk 30.1.0`). **Not audited. Not required by the dashboard.** The dashboard is read-only and never interacts with any deployed contract. The contract demonstrates persistent storage (counter value, `DataKey::Counter`), instance storage (admin address, `DataKey::Admin`), a single typed error (`Error::Overflow`), `require_auth` on every state-changing call (non-admin or unauthorised callers are rejected by the host before Rust code runs), TTL extension on every write (threshold ~60 days, extend-to ~180 days, sized against mainnet Protocol 30 limits), and events emitted via `#[contractevent]` on `increment` and `reset`. Admin is set once at deploy time via `__constructor` and cannot be changed.
+- 17 Rust unit tests in `contracts/demo-counter/src/lib.rs` covering constructor (zero value, non-zero value, overflow), `increment` (basic, auth check, overflow, `u64::MAX` overflow, event, accumulation), `reset` (admin path, admin-auth check, non-admin rejection, overflow, event), `value`/`admin` read-only accessors, and unauthorised `increment` abort.
+- `.github/workflows/ci.yml`: `rust-contract` job (`cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, WASM build via `stellar contract build` targeting `wasm32v1-none`). The existing JavaScript job is unchanged.
 - `README.md`: added "Demo Contract" section describing the contract as a demo, not audited, not required; updated project structure and development commands.
 
 <!-- 2026-12-23 -->
