@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `src/strkey.js`: extracted `crc16xmodem`, `strKeyToBytes`, and `buildContractInstanceKey` from `app.js` into a dedicated module. These are pure functions with no DOM or network dependency.
+- `src/events.js`: extracted the contract-event fetch/retry algorithm (`fetchContractEventsLogic`, `EVENTS_LEDGER_WINDOW`) from `app.js` into a dedicated module. `app.js` now delegates to it.
+- `tests/soroban.test.js`: rewritten to `import` from `src/strkey.js` directly. No copied implementations remain. Added three `crc16xmodem` tests (empty input, single zero byte, round-trip through strkey encoding).
+- `tests/events.test.js`: rewritten to `import` from `src/events.js` directly. No copied implementations remain.
+- `tests/render.test.js`: rewritten to import and exercise the real `src/render.js` via jsdom. Covers `renderAccount`, `renderBalances`, `renderTransactions`, `renderNetworkBadge`, and `setTxCount`. Includes hostile-value cases (`<img onerror>`, `<script>`) in `asset_code`, `asset_issuer`, `home_domain`, `account_id`, transaction `hash`, and `memo_type` — asserting no injected DOM nodes and no raw `<` in `innerHTML`.
+
+### Changed
+- `app.js`: imports `strKeyToBytes`, `buildContractInstanceKey` from `src/strkey.js` and `fetchContractEventsLogic` from `src/events.js`. The inline copies of those functions are deleted.
+- `README.md`: updated project structure to list `src/strkey.js`, `src/events.js`, and all four test files. Updated test count from 36 to 60.
+- `src/events.js`: removed stale "eliminating the copied implementation" note from the module header.
+
 <!-- 2026-10-09 -->
 
 ### Fixed
