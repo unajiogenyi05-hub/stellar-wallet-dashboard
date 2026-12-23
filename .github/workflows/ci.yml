@@ -7,8 +7,9 @@ on:
     branches: [main]
 
 jobs:
+  # ── JavaScript: lint, HTML validation, unit tests ──────────────────────────
   lint-validate-test:
-    name: Lint, Validate & Test
+    name: Lint, Validate & Test (JS)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,3 +31,46 @@ jobs:
 
       - name: Run unit tests
         run: npm test
+
+  # ── Rust: fmt, clippy, test, WASM build ────────────────────────────────────
+  rust-contract:
+    name: Demo Contract (Rust)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts/demo-counter
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # wasm32v1-none is required by soroban-sdk 30 (Rust 1.82+ dropped
+          # support for wasm32-unknown-unknown due to reference-types / multi-value)
+          targets: wasm32v1-none
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            contracts/demo-counter/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('contracts/demo-counter/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: cargo fmt --check
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        run: cargo clippy -- -D warnings
+
+      - name: cargo test
+        run: cargo test
+
+      - name: Build WASM
+        # STELLAR_CLI_VERSION satisfies soroban-sdk's build-script version gate.
+        env:
+          STELLAR_CLI_VERSION: 30.0.0
+        run: cargo build --release --target wasm32v1-none

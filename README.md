@@ -86,6 +86,34 @@ python3 -m http.server 8080
 
 ---
 
+## Demo Contract
+
+`contracts/demo-counter/` contains a small Soroban contract written in Rust.
+It is provided for **demonstration purposes only** — it is not audited and is not
+required by the dashboard. The dashboard is read-only and never interacts with
+any deployed contract.
+
+The contract is a counter with:
+- **Instance storage** for the admin address (tied to contract lifetime)
+- **Persistent storage** for the counter value (survives TTL extension cycles)
+- **Events** emitted on `increment` and `reset`
+- `require_auth` on every call that changes state
+- TTL extension on every write (~24 h, 17 280 ledgers)
+- Typed errors (`NotInitialized`, `Overflow`, `Unauthorized`)
+
+It uses `soroban-sdk 30.1.0` (latest stable at the time of writing).
+Rust unit tests cover every function, including unauthorised calls, error cases,
+and emitted events.
+
+```bash
+cd contracts/demo-counter
+cargo test          # run unit tests
+cargo build         # native build
+cargo build --release --target wasm32-unknown-unknown  # WASM build
+```
+
+---
+
 ## Project Structure
 
 ```
@@ -104,7 +132,16 @@ stellar-wallet-dashboard/
 │   ├── utils.test.js       # node:test unit tests for src/utils.js
 │   ├── soroban.test.js     # strKeyToBytes and buildContractInstanceKey (imports src/strkey.js)
 │   ├── render.test.js      # renderAccount, renderBalances, renderTransactions via jsdom (imports src/render.js)
-│   └── events.test.js      # fetchContractEventsLogic fetch/retry algorithm (imports src/events.js)
+│   ├── events.test.js      # fetchContractEventsLogic fetch/retry algorithm (imports src/events.js)
+│   ├── fixes.test.js       # Regression tests for decodeXdrEntry and network-snapshot bugs
+│   ├── api.test.js         # fetchAccount, fetchTransactions, sorobanRpc (all error paths)
+│   ├── app.test.js         # runWalletSearch, runLoadMore, decodeEvent (src/wallet.js, etc.)
+│   └── integration.test.js # jsdom end-to-end: index.html + app.js with fetch mocked
+├── contracts/
+│   └── demo-counter/       # Demo Soroban contract (Rust, not audited, not required)
+│       ├── Cargo.toml
+│       ├── Cargo.lock
+│       └── src/lib.rs
 ├── README.md
 ├── CHANGELOG.md
 ├── SECURITY.md
@@ -114,7 +151,7 @@ stellar-wallet-dashboard/
 ├── .htmlvalidate.json
 └── .github/
     └── workflows/
-        ├── ci.yml          # ESLint + html-validate + unit tests
+        ├── ci.yml          # ESLint + html-validate + JS tests + Rust checks + WASM build
         └── pages.yml       # Deploy to GitHub Pages on push to main
 ```
 
@@ -126,7 +163,7 @@ stellar-wallet-dashboard/
 # Install dev tools
 npm ci
 
-# Run unit tests (60 tests; Node 22 or newer)
+# Run JavaScript unit tests (113 tests; Node 22 or newer)
 npm test
 
 # Lint
@@ -134,6 +171,11 @@ npm run lint
 
 # Validate HTML
 npx html-validate index.html
+
+# Demo contract (requires Rust stable + wasm32-unknown-unknown target)
+cd contracts/demo-counter
+cargo test
+cargo build --release --target wasm32-unknown-unknown
 ```
 
 ---
