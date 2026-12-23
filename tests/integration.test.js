@@ -238,3 +238,204 @@ test('integration: Load More links stay on original network after checkbox toggl
     `found testnet link: ${allLinks.find(a => !a.href.includes('/public/'))?.href}`
   );
 });
+
+test('integration: testnet checkbox sends next search to testnet Horizon', async () => {
+  resetDOM();
+
+  // Collect the Horizon base URLs that fetch is called with for /transactions.
+  const txUrls = [];
+
+  globalThis.fetch = async (url) => {
+    if (url.includes('/transactions')) {
+      txUrls.push(url);
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => fakeTxPage(5, null) };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => fakeAccount() };
+  };
+
+  // First search: mainnet (checkbox unchecked).
+  doc.getElementById('addressInput').value = VALID_ADDRESS;
+  doc.getElementById('searchBtn').click();
+  await new Promise(r => setTimeout(r, 50));
+
+  assert.ok(txUrls.length > 0, 'fetch should have been called for transactions');
+  assert.ok(
+    txUrls[0].includes('horizon.stellar.org') && !txUrls[0].includes('testnet'),
+    `first search should use mainnet Horizon; got: ${txUrls[0]}`
+  );
+
+  // Toggle checkbox to testnet.
+  const toggle = doc.getElementById('horizonTestnet');
+  toggle.checked = true;
+  toggle.dispatchEvent(new window.Event('change'));
+
+  txUrls.length = 0;  // reset the collector
+
+  // Second search: should now go to testnet Horizon.
+  doc.getElementById('addressInput').value = VALID_ADDRESS;
+  doc.getElementById('searchBtn').click();
+  await new Promise(r => setTimeout(r, 50));
+
+  assert.ok(txUrls.length > 0, 'fetch should have been called for second search');
+  assert.ok(
+    txUrls[0].includes('horizon-testnet.stellar.org'),
+    `second search should use testnet Horizon after checkbox toggle; got: ${txUrls[0]}`
+  );
+});
+
+// ── Soroban contract inspection ───────────────────────────────────────────────
+
+test('integration: contract inspector calls getLedgerEntries RPC method', async () => {
+  // Track the JSON-RPC method names that app.js calls.
+  const rpcCalls = [];
+
+  globalThis.fetch = async (url, opts) => {
+    // Soroban RPC calls are POST with JSON body.
+    if (opts && opts.method === 'POST' && opts.body) {
+      const body = JSON.parse(opts.body);
+      if (body.method) {
+        rpcCalls.push(body.method);
+        // Return a minimal valid getLedgerEntries response.
+        if (body.method === 'getLedgerEntries') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({ result: { entries: [], latestLedger: 1000 } }),
+          };
+        }
+        if (body.method === 'getLatestLedger') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({ result: { sequence: 1000 } }),
+          };
+        }
+        if (body.method === 'getEvents') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({ result: { events: [], latestLedger: 1000 } }),
+          };
+        }
+      }
+    }
+    return { ok: false, status: 500, json: async () => ({}) };
+  };
+
+  // Trigger contract inspection with a valid C... ID.
+  doc.getElementById('contractInput').value = 'CAIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRDB3V';
+  doc.getElementById('contractSearchBtn').click();
+  await new Promise(r => setTimeout(r, 300));
+
+  // Verify that app.js called getLedgerEntries.
+  assert.ok(
+    rpcCalls.includes('getLedgerEntries'),
+    `app.js should call getLedgerEntries for contract inspection; got: ${rpcCalls.join(', ')}`
+  );
+});
+
+test('integration: contract inspector calls getEvents for recent events', async () => {
+  const rpcCalls = [];
+
+  globalThis.fetch = async (url, opts) => {
+    if (opts && opts.method === 'POST' && opts.body) {
+      const body = JSON.parse(opts.body);
+      if (body.method) {
+        rpcCalls.push(body.method);
+        if (body.method === 'getLedgerEntries') {
+          // Return a stellar_asset instance entry so the app continues to events.
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({
+              result: {
+                entries: [{
+                  xdr: 'AAAABgAAAAAAAAABEREREREREREREREREREREREREREREREREREREREREREAAAAUAAAAAQAAABMAAAABAAAAAA==',
+                  lastModifiedLedgerSeq: 1000,
+                }],
+                latestLedger: 1000,
+              },
+            }),
+          };
+        }
+        if (body.method === 'getLatestLedger') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({ result: { sequence: 1000 } }),
+          };
+        }
+        if (body.method === 'getEvents') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({ result: { events: [], latestLedger: 1000 } }),
+          };
+        }
+      }
+    }
+    return { ok: false, status: 500, json: async () => ({}) };
+  };
+
+  doc.getElementById('contractInput').value = 'CAIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRDB3V';
+  doc.getElementById('contractSearchBtn').click();
+  await new Promise(r => setTimeout(r, 300));
+
+  // After getLedgerEntries, app.js should call getEvents.
+  assert.ok(
+    rpcCalls.includes('getEvents'),
+    `app.js should call getEvents for contract events; got: ${rpcCalls.join(', ')}`
+  );
+});
+
+test('integration: contract inspector renders <details> with "Raw XDR" summary', async () => {
+  globalThis.fetch = async (url, opts) => {
+    if (opts && opts.method === 'POST' && opts.body) {
+      const body = JSON.parse(opts.body);
+      if (body.method === 'getLedgerEntries') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({
+            result: {
+              entries: [{
+                xdr: 'AAAABgAAAAAAAAABEREREREREREREREREREREREREREREREREREREREREREAAAAUAAAAAQAAABMAAAABAAAAAA==',
+                lastModifiedLedgerSeq: 1000,
+              }],
+              latestLedger: 1000,
+            },
+          }),
+        };
+      }
+      if (body.method === 'getLatestLedger') {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ result: { sequence: 1000 } }) };
+      }
+      if (body.method === 'getEvents') {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ result: { events: [], latestLedger: 1000 } }) };
+      }
+    }
+    return { ok: false, status: 500, json: async () => ({}) };
+  };
+
+  doc.getElementById('contractInput').value = 'CAIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRCEIRDB3V';
+  doc.getElementById('contractSearchBtn').click();
+  await new Promise(r => setTimeout(r, 150));
+
+  // Check that the entry-item in contractEntriesList contains a <details> with <summary>Raw XDR</summary>.
+  const entriesList = doc.getElementById('contractEntriesList');
+  const detailsEls = entriesList.querySelectorAll('details');
+  assert.ok(detailsEls.length > 0, 'contract entries list should contain <details> elements');
+
+  const summaries = Array.from(detailsEls).map(d => d.querySelector('summary')?.textContent || '');
+  assert.ok(
+    summaries.some(s => s.includes('Raw XDR')),
+    `at least one <details> should have summary "Raw XDR"; got: ${summaries.join(', ')}`
+  );
+});
