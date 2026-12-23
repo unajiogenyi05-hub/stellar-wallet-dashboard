@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `scripts/demo.sh`: end-to-end testnet demo script — builds the contract with `stellar contract build`, creates (or reuses) a throwaway `demo-runner` identity, funds it via Friendbot, deploys with `__constructor(admin, value=0)`, calls `increment(by=5)` (expects 5), `increment(by=3)` (expects 8), `reset(value=2)` (expects 2), and `value()` (expects 2); stops on the first failure (`set -euo pipefail`). The secret key is stored only in stellar-cli's keystore and is never printed or committed.
+- `docs/testnet-run.md`: verbatim record of the testnet run executed 2026-12-23. Contract ID `CCITKXSJXGPYBVP7D5DXRWXAR3DYAEDABLKQXQVMRJSC7AISO4DDRBT2` on testnet, all five transactions confirmed (Friendbot fund ledger 6398803, deploy ledger 6398804, increment×2 ledgers 6398805–6398806, reset ledger 6398807). All checked return values matched expectations.
+
 ### Fixed
 - `.github/workflows/ci.yml` "Install stellar-cli" step: added `mkdir -p "$HOME/.local/bin"` before extracting the binary so the directory is guaranteed to exist; added `echo "$HOME/.local/bin" >> "$GITHUB_PATH"` to register the folder on the PATH for all subsequent steps and confirmed the install with `"$HOME/.local/bin/stellar" --version`; switched from `curl -sL` to `curl -fsSL` with `set -o pipefail` so a failed download exits non-zero immediately instead of silently piping an error page into `tar`.
 
