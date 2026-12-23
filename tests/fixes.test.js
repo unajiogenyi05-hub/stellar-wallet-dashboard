@@ -17,12 +17,6 @@
  *
  * Tests import the real source modules (src/soroban.js, src/wallet.js).
  *
- * Bug B tests each contain a "buggy" version that closes over a mutable
- * variable and reads it after an await (reproducing the original app.js
- * pattern), and the real runWalletSearch / runLoadMore call.  The buggy
- * version produces the wrong network; the real function produces the right one.
- * This explicitly shows what fails and why the fix works.
- *
  * Run with: node --test tests/fixes.test.js
  */
 
@@ -129,52 +123,6 @@ function makeDeps(fetchAccountImpl, fetchTransactionsImpl) {
 }
 
 // ── Bug B, case (a): toggle during a pending search ───────────────────────────
-//
-// The buggy pattern:
-//   async function lookupWallet() {
-//     await Promise.all([...]);         // ← checkpoint
-//     const network = horizonUrl === TESTNET ? 'testnet' : 'mainnet';  // reads AFTER await
-//     renderTransactions(txs, false, network);
-//   }
-//
-// If the user toggles `horizonUrl` between the await and the network read,
-// renderTransactions receives the wrong network.
-//
-// The fix: runWalletSearch derives `network` from the `horizonUrl` parameter
-// BEFORE any await, so the value is frozen for the entire call.
-
-test('Bug B case (a): buggy pattern (live variable after await) gives wrong network on toggle', async () => {
-  // Reproduce the original app.js bug: read a mutable variable after an await.
-  let liveHorizonUrl = HORIZON_MAINNET;
-
-  let resolveAccount;
-  const accountPromise = new Promise(r => { resolveAccount = r; });
-
-  const renderNetworksSeen = [];
-
-  // Buggy implementation: closes over `liveHorizonUrl` and reads it after the await.
-  async function buggyLookupWallet() {
-    const [account, txPage] = await Promise.all([
-      accountPromise,
-      Promise.resolve(fakeTxPage(TX_PAGE_SIZE, 'cursor')),
-    ]);
-    void account; void txPage;
-    // BUG: network derived from live variable after await
-    const network = liveHorizonUrl === HORIZON_TESTNET ? 'testnet' : 'mainnet';
-    renderNetworksSeen.push(network);
-  }
-
-  const p = buggyLookupWallet();
-
-  // Toggle during the fetch.
-  liveHorizonUrl = HORIZON_TESTNET;
-  resolveAccount(fakeAccount());
-  await p;
-
-  // The buggy version sees 'testnet' even though the search was started on mainnet.
-  assert.equal(renderNetworksSeen[0], 'testnet',
-    'confirms the bug: live variable read after await gives wrong network');
-});
 
 test('Bug B case (a): runWalletSearch gives correct network when horizonUrl changes during fetch', async () => {
   const { runWalletSearch } = await import(moduleUrl('../src/wallet.js'));
@@ -216,42 +164,6 @@ test('Bug B case (a): runWalletSearch gives correct network when horizonUrl chan
 });
 
 // ── Bug B, case (b): toggle between search and Load More ─────────────────────
-//
-// The buggy pattern:
-//   async function loadMoreTransactions() {
-//     const network = horizonUrl === TESTNET ? 'testnet' : 'mainnet';  // reads live var
-//     renderTransactions(txs, true, network);
-//   }
-//
-// If the user toggles `horizonUrl` after the search but before clicking
-// Load More, renderTransactions receives the wrong network.
-//
-// The fix: runLoadMore reads session.network (frozen at search time).
-
-test('Bug B case (b): buggy Load More pattern (live variable) gives wrong network on toggle', async () => {
-  let liveHorizonUrl = HORIZON_MAINNET;
-
-  // Simulate: search was done on mainnet, session was created.
-  const { createLoadMoreSession } = await import(moduleUrl('../src/loadmore.js'));
-  const session = createLoadMoreSession('mainnet', `${HORIZON_MAINNET}/next?cursor=1`);
-
-  // Buggy Load More: reads liveHorizonUrl, not session.network.
-  const renderNetworksSeen = [];
-  async function buggyLoadMore() {
-    // BUG: reads live variable instead of session.network
-    const network = liveHorizonUrl === HORIZON_TESTNET ? 'testnet' : 'mainnet';
-    renderNetworksSeen.push(network);
-  }
-
-  // Toggle before Load More.
-  liveHorizonUrl = HORIZON_TESTNET;
-  await buggyLoadMore();
-
-  assert.equal(renderNetworksSeen[0], 'testnet',
-    'confirms the bug: live variable gives wrong network for Load More');
-  // The session still correctly says mainnet:
-  assert.equal(session.network, 'mainnet');
-});
 
 test('Bug B case (b): runLoadMore gives correct network when horizonUrl changes before Load More', async () => {
   const { runWalletSearch, runLoadMore } = await import(moduleUrl('../src/wallet.js'));
