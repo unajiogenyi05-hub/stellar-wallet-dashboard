@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `src/soroban.js` `decodeXdrEntry`: in `@stellar/stellar-sdk` 17.1.0, `exec.wasmHash` is a `Hash` object (class `BytesValue`); its 32 raw bytes are in `exec.wasmHash.value`, not on the object itself. `Array.from(exec.wasmHash)` returns `[]` because `Hash` is not iterable, so the returned `wasmHash` string was always `""` and the UI showed nothing for the Wasm Hash line. Fixed by reading `Array.from(exec.wasmHash.value)`.
+- `app.js` `inspectContract`: the fallback label shown when `wasmHash` is `null` and the contract is not a stellar_asset was `"(SDK not loaded — XDR decode unavailable)"` even when the SDK was present and the hash failed to decode for another reason. Now checks `window.StellarSdk` directly: absent → `"(SDK not loaded — XDR decode unavailable)"`, present → `"(wasm hash could not be decoded)"`.
+
+### Added
+- `tests/wasm-hash.test.js` (2 tests): builds real `LedgerEntryData` XDR with the installed SDK (no hand-made mock objects) for a Wasm contract and a stellar_asset contract and passes each through `decodeXdrEntry`. The Wasm test asserts `wasmHash === <64-char hex>` — it fails on the unfixed code (which returns `""`) and passes only after the fix. The stellar_asset test asserts `wasmHash === null` and `isStellarAsset === true`. Total tests: 117 (up from 113).
+
+### Fixed
 - `.github/workflows/pages.yml`: the previous workflow ran build and deploy in a single job triggered on `push` to `main`, so a push that broke CI could deploy a broken build. Replaced with two jobs — `build` (checkout, configure-pages, upload-pages-artifact) and `deploy` (needs: build, deploy-pages) — triggered by `workflow_run` on the `CI` workflow completing with `conclusion == 'success'`. The checkout step pins to `github.event.workflow_run.head_sha` so the deployed files are exactly the commit CI verified. `workflow_dispatch` is kept for manual runs; the `if` condition allows it through because there is no `workflow_run.conclusion` on a manual trigger.
 
 ### Fixed
