@@ -17,8 +17,20 @@
 //! | `"reset"`     | new value  | `reset`     |
 //!
 //! # TTLs
-//! Every write extends both the instance TTL and the persistent counter entry
-//! to `MIN_TTL_LEDGERS` (17 280 ledgers ≈ 24 h at ~5 s/ledger).
+//! Every write extends both the instance TTL and the persistent counter entry.
+//! Values are sized against the mainnet network settings published at
+//! <https://developers.stellar.org/docs/networks/resource-limits-fees>
+//! (read 2026-12-03 at ledger 65,799,107, Protocol 30):
+//!
+//!   - `min_persistent_ttl` = 2,073,600 ledgers (~120 days at 5 s/ledger)
+//!   - `max_entry_ttl`      = 3,110,400 ledgers (~180 days at 5 s/ledger)
+//!
+//! `TTL_THRESHOLD` is set to half the minimum persistent TTL (~60 days).
+//! An extension only fires when the remaining TTL falls at or below that
+//! threshold, so a freshly created or recently extended entry (~120–180 days
+//! remaining) is left untouched.  When an extension does fire the TTL is
+//! pushed to `TTL_EXTEND_TO` = 3,110,400 ledgers (~180 days, the network
+//! maximum).
 
 #![no_std]
 
@@ -28,9 +40,12 @@ use soroban_sdk::{
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-/// Minimum TTL extension applied to both storage kinds on every write.
-/// 17 280 ledgers ≈ 24 hours at ~5 s/ledger.
-const MIN_TTL_LEDGERS: u32 = 17_280;
+/// TTL threshold (~60 days).  The extension fires only when remaining TTL ≤
+/// this value — half of mainnet `min_persistent_ttl` (2,073,600 ledgers).
+const TTL_THRESHOLD: u32 = 1_036_800;
+
+/// Extend-to value (~180 days, mainnet `max_entry_ttl`).
+const TTL_EXTEND_TO: u32 = 3_110_400;
 
 /// Maximum value the counter may reach.
 const MAX_VALUE: u64 = 1_000_000;
@@ -49,12 +64,8 @@ pub enum DataKey {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
-    /// Counter has not been initialised yet.
-    NotInitialized = 1,
     /// Counter would exceed `MAX_VALUE`.
-    Overflow = 2,
-    /// Caller is not the admin.
-    Unauthorized = 3,
+    Overflow = 1,
 }
 
 // ── Events ────────────────────────────────────────────────────────────────────
@@ -80,17 +91,16 @@ pub struct DemoCounter;
 
 #[contractimpl]
 impl DemoCounter {
-    // ── init ──────────────────────────────────────────────────────────────────
+    // ── constructor ───────────────────────────────────────────────────────────
 
-    /// Initialise the contract.  Sets `admin` and the starting `value`.
-    /// May only be called once; a second call returns `Error::Unauthorized`.
-    /// `admin` must authorise this call.
-    pub fn init(env: Env, admin: Address, value: u64) -> Result<(), Error> {
+    /// Called once at deploy time by the host.  Sets `admin` and the starting
+    /// `value`.  `admin` must authorise the deploy transaction.
+    ///
+    /// `__constructor` is invoked by the host during deployment and cannot be
+    /// called again after the contract is deployed.
+    pub fn __constructor(env: Env, admin: Address, value: u64) -> Result<(), Error> {
         admin.require_auth();
 
-        if env.storage().instance().has(&DataKey::Admin) {
-            return Err(Error::Unauthorized);
-        }
         if value > MAX_VALUE {
             return Err(Error::Overflow);
         }
@@ -105,15 +115,13 @@ impl DemoCounter {
 
     /// Increment the counter by `by`.  The caller must authorise this call.
     ///
-    /// Returns the new value, or:
-    /// - `Error::NotInitialized` — `init` has not been called.
-    /// - `Error::Overflow` — new value would exceed `MAX_VALUE`.
+    /// Returns the new value, or `Error::Overflow` if the new value would
+    /// exceed `MAX_VALUE`.
+    ///
+    /// `require_auth` enforces authorisation at the host level; there is no
+    /// separate `Unauthorized` error returned by this function.
     pub fn increment(env: Env, caller: Address, by: u64) -> Result<u64, Error> {
         caller.require_auth();
-
-        if !env.storage().instance().has(&DataKey::Admin) {
-            return Err(Error::NotInitialized);
-        }
 
         let current: u64 = env
             .storage()
@@ -138,16 +146,15 @@ impl DemoCounter {
 
     /// Reset the counter to `value`.  Only the admin may call this.
     ///
-    /// Returns the new value, or:
-    /// - `Error::NotInitialized` — `init` has not been called.
-    /// - `Error::Unauthorized` — caller is not the admin.
-    /// - `Error::Overflow` — `value` exceeds `MAX_VALUE`.
+    /// `require_auth` on the stored admin address enforces authorisation at
+    /// the host level.  A non-admin signer is rejected by the host before any
+    /// Rust code runs; there is no `Unauthorized` error returned by this
+    /// function.
+    ///
+    /// Returns the new value, or `Error::Overflow` if `value` exceeds
+    /// `MAX_VALUE`.
     pub fn reset(env: Env, value: u64) -> Result<u64, Error> {
-        let admin: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .ok_or(Error::NotInitialized)?;
+        let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap(); // always set by __constructor
 
         admin.require_auth();
 
@@ -165,20 +172,17 @@ impl DemoCounter {
 
     // ── read-only ─────────────────────────────────────────────────────────────
 
-    /// Return the current counter value, or `Error::NotInitialized`.
-    pub fn value(env: Env) -> Result<u64, Error> {
+    /// Return the current counter value.
+    pub fn value(env: Env) -> u64 {
         env.storage()
             .persistent()
             .get(&DataKey::Counter)
-            .ok_or(Error::NotInitialized)
+            .unwrap_or(0)
     }
 
-    /// Return the admin address, or `Error::NotInitialized`.
-    pub fn admin(env: Env) -> Result<Address, Error> {
-        env.storage()
-            .instance()
-            .get(&DataKey::Admin)
-            .ok_or(Error::NotInitialized)
+    /// Return the admin address.
+    pub fn admin(env: Env) -> Address {
+        env.storage().instance().get(&DataKey::Admin).unwrap() // always set by __constructor
     }
 
     // ── internal ──────────────────────────────────────────────────────────────
@@ -186,10 +190,10 @@ impl DemoCounter {
     fn bump_ttls(env: &Env) {
         env.storage()
             .instance()
-            .extend_ttl(MIN_TTL_LEDGERS, MIN_TTL_LEDGERS);
+            .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
         env.storage()
             .persistent()
-            .extend_ttl(&DataKey::Counter, MIN_TTL_LEDGERS, MIN_TTL_LEDGERS);
+            .extend_ttl(&DataKey::Counter, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 }
 
@@ -199,32 +203,34 @@ impl DemoCounter {
 mod tests {
     use super::*;
     use soroban_sdk::{
-        testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, Events},
+        testutils::{
+            Address as _, AuthorizedFunction, AuthorizedInvocation, Events, MockAuth,
+            MockAuthInvoke,
+        },
         vec, Address, Env, IntoVal, Symbol,
     };
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    /// Create a fresh environment with all auth mocked, register the contract,
-    /// and return the env, a client, and a generated admin address.
+    /// Register the contract with constructor args (admin, value=0).
+    /// All auth is mocked.  Returns (env, client, admin).
     fn setup() -> (Env, DemoCounterClient<'static>, Address) {
         let env = Env::default();
         env.mock_all_auths();
-        let contract_id = env.register(DemoCounter, ());
-        let client = DemoCounterClient::new(&env, &contract_id);
         let admin = Address::generate(&env);
+        let contract_id = env.register(DemoCounter, (&admin, 0_u64));
+        let client = DemoCounterClient::new(&env, &contract_id);
         (env, client, admin)
     }
 
-    // ── init ──────────────────────────────────────────────────────────────────
+    // ── constructor ───────────────────────────────────────────────────────────
 
     #[test]
-    fn test_init_sets_value_and_admin() {
+    fn test_constructor_sets_value_and_admin() {
         let (env, client, admin) = setup();
-        client.init(&admin, &0);
 
-        // Check auth immediately after init — before any other client calls,
-        // because env.auths() returns the auth record of the *last* invocation.
+        // Check auth immediately after construction, before any other call,
+        // because env.auths() returns the record of the last invocation only.
         assert_eq!(
             env.auths(),
             [(
@@ -232,7 +238,7 @@ mod tests {
                 AuthorizedInvocation {
                     function: AuthorizedFunction::Contract((
                         client.address.clone(),
-                        Symbol::new(&env, "init"),
+                        Symbol::new(&env, "__constructor"),
                         (admin.clone(), 0_u64).into_val(&env),
                     )),
                     sub_invocations: [].into(),
@@ -245,68 +251,51 @@ mod tests {
     }
 
     #[test]
-    fn test_init_with_nonzero_value() {
-        let (_, client, admin) = setup();
-        client.init(&admin, &42);
+    fn test_constructor_with_nonzero_value() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let contract_id = env.register(DemoCounter, (&admin, 42_u64));
+        let client = DemoCounterClient::new(&env, &contract_id);
         assert_eq!(client.value(), 42);
     }
 
+    /// A starting value above MAX_VALUE panics at registration.
     #[test]
-    fn test_init_twice_returns_unauthorized() {
-        let (_, client, admin) = setup();
-        client.init(&admin, &0);
-        let err = client.try_init(&admin, &0).unwrap_err().unwrap();
-        assert_eq!(err, Error::Unauthorized);
-    }
-
-    #[test]
-    fn test_init_overflow_rejected() {
-        let (_, client, admin) = setup();
-        let err = client
-            .try_init(&admin, &(MAX_VALUE + 1))
-            .unwrap_err()
-            .unwrap();
-        assert_eq!(err, Error::Overflow);
+    #[should_panic]
+    fn test_constructor_overflow_panics() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        env.register(DemoCounter, (&admin, MAX_VALUE + 1));
     }
 
     // ── increment ─────────────────────────────────────────────────────────────
 
     #[test]
     fn test_increment_basic() {
-        let (_, client, admin) = setup();
-        client.init(&admin, &10);
+        let (_, client, _) = setup();
         let caller = Address::generate(&client.env);
-
         let next = client.increment(&caller, &5);
-        assert_eq!(next, 15);
-        assert_eq!(client.value(), 15);
+        assert_eq!(next, 5);
+        assert_eq!(client.value(), 5);
     }
 
     #[test]
     fn test_increment_requires_auth() {
-        let (env, client, admin) = setup();
-        client.init(&admin, &0);
+        let (env, client, _) = setup();
         let caller = Address::generate(&env);
         client.increment(&caller, &1);
 
-        // The last auth entry must be for the caller, not the admin.
         let auths = env.auths();
         let last = auths.last().unwrap();
         assert_eq!(last.0, caller);
     }
 
     #[test]
-    fn test_increment_not_initialized() {
-        let (_, client, _) = setup();
-        let caller = Address::generate(&client.env);
-        let err = client.try_increment(&caller, &1).unwrap_err().unwrap();
-        assert_eq!(err, Error::NotInitialized);
-    }
-
-    #[test]
     fn test_increment_overflow() {
-        let (_, client, admin) = setup();
-        client.init(&admin, &MAX_VALUE);
+        let (_, client, _) = setup();
+        client.reset(&MAX_VALUE);
         let caller = Address::generate(&client.env);
         let err = client.try_increment(&caller, &1).unwrap_err().unwrap();
         assert_eq!(err, Error::Overflow);
@@ -314,9 +303,8 @@ mod tests {
 
     #[test]
     fn test_increment_overflow_checked_add() {
-        // u64::MAX would overflow checked_add; both paths must fail with Overflow.
-        let (_, client, admin) = setup();
-        client.init(&admin, &MAX_VALUE);
+        let (_, client, _) = setup();
+        client.reset(&MAX_VALUE);
         let caller = Address::generate(&client.env);
         let err = client
             .try_increment(&caller, &u64::MAX)
@@ -327,13 +315,10 @@ mod tests {
 
     #[test]
     fn test_increment_emits_event() {
-        let (env, client, admin) = setup();
-        client.init(&admin, &0);
+        let (env, client, _) = setup();
         let caller = Address::generate(&env);
         client.increment(&caller, &7);
 
-        // The emitted event: topic="increment", data=7u64.
-        // env.events().all() returns soroban_sdk::Vec<(Address, Vec<Val>, Val)>.
         assert_eq!(
             env.events().all(),
             vec![
@@ -349,8 +334,7 @@ mod tests {
 
     #[test]
     fn test_increment_multiple_times_accumulates() {
-        let (_, client, admin) = setup();
-        client.init(&admin, &0);
+        let (_, client, _) = setup();
         let caller = Address::generate(&client.env);
         client.increment(&caller, &3);
         client.increment(&caller, &3);
@@ -362,11 +346,9 @@ mod tests {
 
     #[test]
     fn test_reset_by_admin() {
-        let (_, client, admin) = setup();
-        client.init(&admin, &100);
+        let (_, client, _) = setup();
         let caller = Address::generate(&client.env);
         client.increment(&caller, &50);
-
         let val = client.reset(&0);
         assert_eq!(val, 0);
         assert_eq!(client.value(), 0);
@@ -375,37 +357,55 @@ mod tests {
     #[test]
     fn test_reset_requires_admin_auth() {
         let (env, client, admin) = setup();
-        client.init(&admin, &5);
         client.reset(&0);
-
-        // The last auth entry must be for the admin.
         let auths = env.auths();
         let last = auths.last().unwrap();
         assert_eq!(last.0, admin);
     }
 
+    /// A non-admin address authorising reset is rejected by the host.
+    /// `require_auth` on the stored admin address rejects any other signer
+    /// before Rust code runs; `try_reset` returns a host-level `Err`.
     #[test]
-    fn test_reset_not_initialized() {
-        let (_, client, _) = setup();
-        let err = client.try_reset(&0).unwrap_err().unwrap();
-        assert_eq!(err, Error::NotInitialized);
+    fn test_reset_non_admin_rejected() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let non_admin = Address::generate(&env);
+        let contract_id = env.register(DemoCounter, (&admin, 0_u64));
+        let client = DemoCounterClient::new(&env, &contract_id);
+
+        // Replace mock_all_auths with a targeted mock that only approves
+        // non_admin for the reset call — the contract requires admin, so the
+        // host must reject it.
+        env.mock_auths(&[MockAuth {
+            address: &non_admin,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "reset",
+                args: (0_u64,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        let result = client.try_reset(&0);
+        assert!(
+            result.is_err(),
+            "reset authorised by a non-admin must be rejected"
+        );
     }
 
     #[test]
     fn test_reset_overflow() {
-        let (_, client, admin) = setup();
-        client.init(&admin, &0);
+        let (_, client, _) = setup();
         let err = client.try_reset(&(MAX_VALUE + 1)).unwrap_err().unwrap();
         assert_eq!(err, Error::Overflow);
     }
 
     #[test]
     fn test_reset_emits_event() {
-        let (env, client, admin) = setup();
-        client.init(&admin, &99);
+        let (env, client, _) = setup();
         client.reset(&5);
 
-        // The emitted event: topic="reset", data=5u64.
         assert_eq!(
             env.events().all(),
             vec![
@@ -422,42 +422,43 @@ mod tests {
     // ── value / admin (read-only) ─────────────────────────────────────────────
 
     #[test]
-    fn test_value_not_initialized() {
+    fn test_value_starts_at_zero() {
         let (_, client, _) = setup();
-        let err = client.try_value().unwrap_err().unwrap();
-        assert_eq!(err, Error::NotInitialized);
+        assert_eq!(client.value(), 0);
     }
 
     #[test]
-    fn test_admin_not_initialized() {
-        let (_, client, _) = setup();
-        let err = client.try_admin().unwrap_err().unwrap();
-        assert_eq!(err, Error::NotInitialized);
+    fn test_admin_returns_constructor_admin() {
+        let (_, client, admin) = setup();
+        assert_eq!(client.admin(), admin);
     }
 
     // ── unauthorized calls ────────────────────────────────────────────────────
 
+    /// Without any mock covering the caller, increment's require_auth aborts
+    /// the host before Rust code runs.  try_increment returns a host-level Err.
     #[test]
-    fn test_increment_unauthorized_panics() {
-        // Without mock_all_auths, require_auth aborts the host before the
-        // Rust error path runs — try_increment returns a host-level Err.
+    fn test_increment_unauthorized_aborts() {
         let env = Env::default();
-        // No mock_all_auths.
-        let contract_id = env.register(DemoCounter, ());
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let contract_id = env.register(DemoCounter, (&admin, 0_u64));
         let client = DemoCounterClient::new(&env, &contract_id);
-        let result = client.try_increment(&Address::generate(&env), &1);
-        assert!(result.is_err(), "increment without auth must fail");
-    }
 
-    #[test]
-    fn test_reset_auth_is_always_admin() {
-        // Even with mock_all_auths (which approves everything), verify that the
-        // auth record shows admin as the authorising party for reset.
-        let (env, client, admin) = setup();
-        client.init(&admin, &10);
-        client.reset(&0);
-        let auths = env.auths();
-        let last = auths.last().unwrap();
-        assert_eq!(last.0, admin, "reset must require admin auth");
+        let caller = Address::generate(&env);
+        let non_caller = Address::generate(&env);
+
+        // Supply a mock for a *different* address — caller's auth is unsatisfied.
+        env.mock_auths(&[MockAuth {
+            address: &non_caller,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "increment",
+                args: (&caller, 1_u64).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        let result = client.try_increment(&caller, &1);
+        assert!(result.is_err(), "increment without valid auth must fail");
     }
 }

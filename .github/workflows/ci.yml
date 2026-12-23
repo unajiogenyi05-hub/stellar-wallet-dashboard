@@ -32,23 +32,33 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-  # ── Rust: fmt, clippy, test, WASM build ────────────────────────────────────
+  # ── Rust: fmt, clippy, test, WASM build via stellar contract build ──────────
   rust-contract:
     name: Demo Contract (Rust)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: contracts/demo-counter
+    env:
+      STELLAR_CLI_VERSION_PIN: "30.1.0"
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          # wasm32v1-none is required by soroban-sdk 30 (Rust 1.82+ dropped
-          # support for wasm32-unknown-unknown due to reference-types / multi-value)
+          # wasm32v1-none is required by soroban-sdk 30 on Rust ≥ 1.82
           targets: wasm32v1-none
           components: rustfmt, clippy
+
+      - name: Install stellar-cli ${{ env.STELLAR_CLI_VERSION_PIN }}
+        # Install from the pre-built binary; pinned to match soroban-sdk 30.1.0.
+        # stellar contract build calls the CLI's own build pipeline, which sets
+        # STELLAR_CLI_VERSION automatically — no manual env var needed.
+        run: |
+          curl -sL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION_PIN}/stellar-cli-${STELLAR_CLI_VERSION_PIN}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin" stellar
+          stellar --version
 
       - name: Cache Cargo registry
         uses: actions/cache@v4
@@ -70,7 +80,4 @@ jobs:
         run: cargo test
 
       - name: Build WASM
-        # STELLAR_CLI_VERSION satisfies soroban-sdk's build-script version gate.
-        env:
-          STELLAR_CLI_VERSION: 30.0.0
-        run: cargo build --release --target wasm32v1-none
+        run: stellar contract build
