@@ -44,11 +44,23 @@ import {
   fetchContractEventsLogic,
 } from './src/events.js';
 
+import {
+  createLoadMoreSession,
+  advanceLoadMoreSession,
+} from './src/loadmore.js';
+
 // ─── State ────────────────────────────────────────────────────────────────────
 
 let currentAddress = '';
-let nextTxPageUrl = null;
 let horizonUrl = HORIZON_MAINNET;
+
+/**
+ * Per-search Load-More session. Frozen at search time so that toggling the
+ * network checkbox after a search does not change the network used for
+ * subsequent "Load More" requests or their explorer links.
+ * @type {{ network: string, nextUrl: string|null } | null}
+ */
+let loadMoreSession = null;
 
 // ─── DOM References ───────────────────────────────────────────────────────────
 
@@ -121,7 +133,7 @@ async function lookupWallet(address) {
   resultsSection.classList.add('hidden');
   emptyState.classList.add('hidden');
   loadMoreBtn.classList.add('hidden');
-  nextTxPageUrl = null;
+  loadMoreSession = null;
 
   try {
     const [account, txPage] = await Promise.all([
@@ -135,11 +147,12 @@ async function lookupWallet(address) {
 
     const txs = txPage._embedded?.records ?? [];
     setTxCount(txs.length);
-    renderTransactions(txs, false, horizonUrl === HORIZON_TESTNET ? 'testnet' : 'mainnet');
+    const searchNetwork = horizonUrl === HORIZON_TESTNET ? 'testnet' : 'mainnet';
+    renderTransactions(txs, false, searchNetwork);
 
     const nextHref = txPage._links?.next?.href;
     if (nextHref && txs.length === TX_PAGE_SIZE) {
-      nextTxPageUrl = nextHref;
+      loadMoreSession = createLoadMoreSession(searchNetwork, nextHref);
       loadMoreBtn.classList.remove('hidden');
     }
 
@@ -153,23 +166,24 @@ async function lookupWallet(address) {
 }
 
 async function loadMoreTransactions() {
-  if (!nextTxPageUrl) return;
+  if (!loadMoreSession || !loadMoreSession.nextUrl) return;
 
   loadMoreBtn.disabled = true;
   loadMoreBtn.textContent = 'Loading\u2026';
 
   try {
-    const txPage = await fetchTransactions(currentAddress, horizonUrl, nextTxPageUrl);
+    const txPage = await fetchTransactions(currentAddress, horizonUrl, loadMoreSession.nextUrl);
     const txs = txPage._embedded?.records ?? [];
-    renderTransactions(txs, true, horizonUrl === HORIZON_TESTNET ? 'testnet' : 'mainnet');
+    // Use the network frozen at search time, not the current checkbox state.
+    renderTransactions(txs, true, loadMoreSession.network);
 
     const nextHref = txPage._links?.next?.href;
     if (nextHref && txs.length === TX_PAGE_SIZE) {
-      nextTxPageUrl = nextHref;
+      loadMoreSession = advanceLoadMoreSession(loadMoreSession, nextHref);
       loadMoreBtn.textContent = 'Load More';
       loadMoreBtn.disabled = false;
     } else {
-      nextTxPageUrl = null;
+      loadMoreSession = null;
       loadMoreBtn.classList.add('hidden');
     }
   } catch (err) {

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`src/soroban.js` `decodeXdrEntry`: decode errors misreported as "SDK not loaded"** — the outer `catch` block returned `"(SDK not loaded) …"` even when `window.StellarSdk` was present and `fromXDR` simply threw on malformed XDR. Changed to `"(decode error) …"` so the two failure modes are distinguishable. The SDK-absent early-return is unchanged.
+- **`app.js` `loadMoreTransactions`: explorer links used wrong network after checkbox toggle** — `loadMoreTransactions` read the live `horizonUrl` module variable for the `network` argument passed to `renderTransactions`, so toggling the network checkbox after a search caused "Load More" pages to link to the wrong Stellar Expert explorer. Fixed by introducing `src/loadmore.js` (`createLoadMoreSession`, `advanceLoadMoreSession`) that freezes the network label at search time and passes it through every subsequent Load More call.
+
+### Added
+- `src/loadmore.js`: pure module encapsulating per-search Load-More state (frozen `network` and `nextUrl`). No DOM or network dependency.
+- `tests/fixes.test.js`: 7 regression tests — 2 for `decodeXdrEntry` (SDK present + bad XDR, SDK absent) and 5 for `loadmore.js` (`createLoadMoreSession`, `advanceLoadMoreSession`, invariant). Each decode-error test and each Load More module test fails on the unfixed code.
+
+### Changed
+- `app.js`: replaced `nextTxPageUrl` / live `horizonUrl` pattern in `loadMoreTransactions` with `loadMoreSession` from `src/loadmore.js`. Network is now frozen at search time.
+- `package.json`: `npm test` now runs `tests/fixes.test.js` as well.
+
+<!-- 2026-10-09 — PR1 entries below -->
+
 ### Added
 - `src/strkey.js`: extracted `crc16xmodem`, `strKeyToBytes`, and `buildContractInstanceKey` from `app.js` into a dedicated module. These are pure functions with no DOM or network dependency.
 - `src/events.js`: extracted the contract-event fetch/retry algorithm (`fetchContractEventsLogic`, `EVENTS_LEDGER_WINDOW`) from `app.js` into a dedicated module. `app.js` now delegates to it.
