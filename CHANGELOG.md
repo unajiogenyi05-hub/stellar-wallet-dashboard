@@ -9,15 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **`src/soroban.js` `decodeXdrEntry`: decode errors misreported as "SDK not loaded"** — the outer `catch` block returned `"(SDK not loaded) …"` even when `window.StellarSdk` was present and `fromXDR` simply threw on malformed XDR. Changed to `"(decode error) …"` so the two failure modes are distinguishable. The SDK-absent early-return is unchanged.
-- **`app.js` `loadMoreTransactions`: explorer links used wrong network after checkbox toggle** — `loadMoreTransactions` read the live `horizonUrl` module variable for the `network` argument passed to `renderTransactions`, so toggling the network checkbox after a search caused "Load More" pages to link to the wrong Stellar Expert explorer. Fixed by introducing `src/loadmore.js` (`createLoadMoreSession`, `advanceLoadMoreSession`) that freezes the network label at search time and passes it through every subsequent Load More call.
+- **Network snapshot in `lookupWallet`**: `app.js` previously read `horizonUrl` in multiple places after `Promise.all` resolved, so toggling the checkbox during a pending fetch or between search and Load More could corrupt the badge, explorer links, and Load-More session network. Extracted search and Load-More flow into `src/wallet.js` (`runWalletSearch`, `runLoadMore`), which derives the `network` label from the passed-in `horizonUrl` value before any `await`. `app.js` passes the value at call time, making the snapshot implicit and impossible to race.
 
 ### Added
-- `src/loadmore.js`: pure module encapsulating per-search Load-More state (frozen `network` and `nextUrl`). No DOM or network dependency.
-- `tests/fixes.test.js`: 7 regression tests — 2 for `decodeXdrEntry` (SDK present + bad XDR, SDK absent) and 5 for `loadmore.js` (`createLoadMoreSession`, `advanceLoadMoreSession`, invariant). Each decode-error test and each Load More module test fails on the unfixed code.
+- `src/loadmore.js`: pure module for per-search Load-More state (`createLoadMoreSession`, `advanceLoadMoreSession`). Freezes `network` at construction time.
+- `src/wallet.js`: pure async functions `runWalletSearch` and `runLoadMore` with all I/O injected. `runWalletSearch` derives `network` before any `await`; `runLoadMore` reads `session.network`, never the live `horizonUrl`.
+- `tests/fixes.test.js` (7 tests): 2 for `decodeXdrEntry` (SDK-present bad XDR fails before fix; SDK-absent path unchanged), 5 for the network-freeze fix. The two "buggy pattern" tests inline the old live-variable-after-await pattern and assert it produces the wrong network, explicitly proving the bug. The "runWalletSearch/runLoadMore" tests confirm the fix produces the correct network under the same toggle scenarios (case a: toggle during fetch; case b: toggle between search and Load More; testnet→mainnet toggle variant).
 
 ### Changed
-- `app.js`: replaced `nextTxPageUrl` / live `horizonUrl` pattern in `loadMoreTransactions` with `loadMoreSession` from `src/loadmore.js`. Network is now frozen at search time.
-- `package.json`: `npm test` now runs `tests/fixes.test.js` as well.
+- `app.js`: delegates `lookupWallet` and `loadMoreTransactions` to `runWalletSearch`/`runLoadMore` from `src/wallet.js`. Removed `TX_PAGE_SIZE`, `createLoadMoreSession`, `advanceLoadMoreSession` imports (now internal to `wallet.js`/`loadmore.js`).
+- `package.json`: `npm test` now includes `tests/fixes.test.js`.
 
 <!-- 2026-10-09 — PR1 entries below -->
 

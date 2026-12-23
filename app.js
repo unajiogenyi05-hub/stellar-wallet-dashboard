@@ -10,7 +10,6 @@ import {
   HORIZON_TESTNET,
   SOROBAN_RPC_TESTNET,
   SOROBAN_RPC_MAINNET,
-  TX_PAGE_SIZE,
   fetchAccount,
   fetchTransactions,
   sorobanRpc,
@@ -45,9 +44,9 @@ import {
 } from './src/events.js';
 
 import {
-  createLoadMoreSession,
-  advanceLoadMoreSession,
-} from './src/loadmore.js';
+  runWalletSearch,
+  runLoadMore,
+} from './src/wallet.js';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
@@ -135,34 +134,31 @@ async function lookupWallet(address) {
   loadMoreBtn.classList.add('hidden');
   loadMoreSession = null;
 
-  try {
-    const [account, txPage] = await Promise.all([
-      fetchAccount(address, horizonUrl),
-      fetchTransactions(address, horizonUrl),
-    ]);
+  const { session, error } = await runWalletSearch({
+    address,
+    horizonUrl,                       // snapshot happens inside runWalletSearch
+    horizonTestnetUrl: HORIZON_TESTNET,
+    deps: {
+      fetchAccount,
+      fetchTransactions,
+      renderAccount,
+      renderBalances,
+      renderNetworkBadge,
+      renderTransactions,
+      setTxCount,
+    },
+  });
 
-    renderAccount(account);
-    renderBalances(account.balances);
-    renderNetworkBadge(horizonUrl === HORIZON_TESTNET ? 'Testnet' : 'Mainnet');
-
-    const txs = txPage._embedded?.records ?? [];
-    setTxCount(txs.length);
-    const searchNetwork = horizonUrl === HORIZON_TESTNET ? 'testnet' : 'mainnet';
-    renderTransactions(txs, false, searchNetwork);
-
-    const nextHref = txPage._links?.next?.href;
-    if (nextHref && txs.length === TX_PAGE_SIZE) {
-      loadMoreSession = createLoadMoreSession(searchNetwork, nextHref);
-      loadMoreBtn.classList.remove('hidden');
-    }
-
-    resultsSection.classList.remove('hidden');
-  } catch (err) {
-    showError(err.message || 'Something went wrong. Please try again.');
+  if (error) {
+    showError(error);
     emptyState.classList.remove('hidden');
-  } finally {
-    setLoading(false);
+  } else {
+    loadMoreSession = session;
+    if (session) loadMoreBtn.classList.remove('hidden');
+    resultsSection.classList.remove('hidden');
   }
+
+  setLoading(false);
 }
 
 async function loadMoreTransactions() {
@@ -171,25 +167,25 @@ async function loadMoreTransactions() {
   loadMoreBtn.disabled = true;
   loadMoreBtn.textContent = 'Loading\u2026';
 
-  try {
-    const txPage = await fetchTransactions(currentAddress, horizonUrl, loadMoreSession.nextUrl);
-    const txs = txPage._embedded?.records ?? [];
-    // Use the network frozen at search time, not the current checkbox state.
-    renderTransactions(txs, true, loadMoreSession.network);
+  const { session, error } = await runLoadMore({
+    address: currentAddress,
+    horizonUrl,
+    session: loadMoreSession,
+    deps: { fetchTransactions, renderTransactions },
+  });
 
-    const nextHref = txPage._links?.next?.href;
-    if (nextHref && txs.length === TX_PAGE_SIZE) {
-      loadMoreSession = advanceLoadMoreSession(loadMoreSession, nextHref);
+  if (error) {
+    loadMoreBtn.textContent = 'Load More';
+    loadMoreBtn.disabled = false;
+    showError(error);
+  } else {
+    loadMoreSession = session;
+    if (session) {
       loadMoreBtn.textContent = 'Load More';
       loadMoreBtn.disabled = false;
     } else {
-      loadMoreSession = null;
       loadMoreBtn.classList.add('hidden');
     }
-  } catch (err) {
-    loadMoreBtn.textContent = 'Load More';
-    loadMoreBtn.disabled = false;
-    showError('Failed to load more transactions.');
   }
 }
 

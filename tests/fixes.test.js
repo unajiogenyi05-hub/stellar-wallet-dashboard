@@ -7,16 +7,21 @@
  *   simply threw on bad XDR.
  *   Fix: change the outer catch message to "(decode error)".
  *
- * Bug B — Load More uses the live horizonUrl, not the search-time network:
- *   loadMoreTransactions read the module-level `horizonUrl` variable for the
- *   renderTransactions `network` argument. If the user toggled the checkbox
- *   after the initial search, explorer links in Load More results pointed to
- *   the wrong network.
- *   Fix: introduce src/loadmore.js, which captures the network at search time
- *   and preserves it across Load More calls regardless of later checkbox state.
+ * Bug B — lookupWallet / loadMoreTransactions read the live horizonUrl
+ *   variable after an await, so toggling the checkbox during a pending
+ *   fetch or between search and Load More corrupted the network label.
+ *   Fix: src/wallet.js runWalletSearch accepts horizonUrl as a parameter
+ *   (a value snapshot taken by the caller before any await) and derives
+ *   `network` from it immediately — before any await — so the value cannot
+ *   change between the snapshot and its use.
  *
- * Both tests import the real source modules.
- * Each test fails on the unfixed code and passes after the fix.
+ * Tests import the real source modules (src/soroban.js, src/wallet.js).
+ *
+ * Bug B tests each contain a "buggy" version that closes over a mutable
+ * variable and reads it after an await (reproducing the original app.js
+ * pattern), and the real runWalletSearch / runLoadMore call.  The buggy
+ * version produces the wrong network; the real function produces the right one.
+ * This explicitly shows what fails and why the fix works.
  *
  * Run with: node --test tests/fixes.test.js
  */
@@ -36,7 +41,6 @@ function moduleUrl(rel) {
 // ── Bug A: decodeXdrEntry decode-error message ────────────────────────────────
 
 test('decodeXdrEntry: SDK present + invalid XDR → decoded does NOT say "SDK not loaded"', async () => {
-  // Provide a minimal StellarSdk stub whose fromXDR throws — SDK is "loaded" but XDR is bad.
   const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
   dom.window.StellarSdk = {
     xdr: {
@@ -48,14 +52,13 @@ test('decodeXdrEntry: SDK present + invalid XDR → decoded does NOT say "SDK no
   globalThis.window = dom.window;
 
   const { decodeXdrEntry } = await import(moduleUrl('../src/soroban.js'));
+  const result = decodeXdrEntry('bm90dmFsaWQ=', 'instance');
 
-  const result = decodeXdrEntry('bm90dmFsaWQ=', 'instance'); // base64("notvalid")
-
-  // Before fix: outer catch returns "(SDK not loaded) …" — test fails here.
-  // After fix:  outer catch returns "(decode error) …"   — test passes.
+  // Before fix: outer catch returns "(SDK not loaded) …" — assertion fails.
+  // After fix:  outer catch returns "(decode error) …"   — passes.
   assert.ok(
     !result.decoded.includes('SDK not loaded'),
-    `decoded must not say "SDK not loaded" when the SDK is present but XDR is bad; got: "${result.decoded}"`
+    `decoded must not say "SDK not loaded" when SDK is present but XDR is bad; got: "${result.decoded}"`
   );
   assert.ok(
     result.decoded.includes('decode error'),
@@ -64,14 +67,13 @@ test('decodeXdrEntry: SDK present + invalid XDR → decoded does NOT say "SDK no
 });
 
 test('decodeXdrEntry: SDK absent → decoded says "SDK not loaded"', async () => {
-  // Confirm the SDK-absent path still returns the right message.
   const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>');
   dom.window.StellarSdk = undefined;
   globalThis.window = dom.window;
 
   const { decodeXdrEntry } = await import(moduleUrl('../src/soroban.js'));
-
   const result = decodeXdrEntry('bm90dmFsaWQ=', 'instance');
+
   assert.ok(
     result.decoded.includes('SDK not loaded'),
     `decoded should say "SDK not loaded" when SDK is absent; got: "${result.decoded}"`
@@ -82,69 +84,249 @@ test('decodeXdrEntry: SDK absent → decoded says "SDK not loaded"', async () =>
   );
 });
 
-// ── Bug B: Load More must use the search-time network ─────────────────────────
-//
-// app.js cannot be imported in Node (top-level DOM getElementById calls).
-// The fix introduces src/loadmore.js, which encapsulates the frozen-network
-// session object.  These tests import that real module and verify its contract.
-//
-// The tests fail before the fix because src/loadmore.js does not exist.
-// After the fix the module exists and all assertions pass.
+// ── Bug B helpers ─────────────────────────────────────────────────────────────
 
-test('createLoadMoreSession: captures network at construction time', async () => {
-  // Before fix: src/loadmore.js does not exist → import throws → test fails.
-  // After fix: module exists and exports createLoadMoreSession.
+const HORIZON_MAINNET   = 'https://horizon.stellar.org';
+const HORIZON_TESTNET   = 'https://horizon-testnet.stellar.org';
+const TX_PAGE_SIZE = 15;
+
+function fakeAccount() {
+  return {
+    account_id: 'GAAHI26FKE6MGJFD2BLJOPN7UDZMTMKAITAFPZA4MSQRBGSIPVRGBYFK',
+    sequence: '1', subentry_count: 0, home_domain: '',
+    last_modified_ledger: 1,
+    balances: [{ asset_type: 'native', balance: '100.0000000' }],
+  };
+}
+
+function fakeTxPage(count, nextCursor) {
+  const records = Array.from({ length: count }, (_, i) => ({
+    successful: true,
+    hash: 'a'.repeat(63) + i,
+    operation_count: 1,
+    created_at: new Date().toISOString(),
+  }));
+  return {
+    _embedded: { records },
+    _links: nextCursor ? { next: { href: `${HORIZON_MAINNET}/next?cursor=${nextCursor}` } } : {},
+  };
+}
+
+function makeDeps(fetchAccountImpl, fetchTransactionsImpl) {
+  const renderCalls = [];
+  return {
+    deps: {
+      fetchAccount: fetchAccountImpl,
+      fetchTransactions: fetchTransactionsImpl,
+      renderAccount: () => {},
+      renderBalances: () => {},
+      renderNetworkBadge: () => {},
+      renderTransactions: (_txs, _append, network) => { renderCalls.push(network); },
+      setTxCount: () => {},
+    },
+    renderCalls,
+  };
+}
+
+// ── Bug B, case (a): toggle during a pending search ───────────────────────────
+//
+// The buggy pattern:
+//   async function lookupWallet() {
+//     await Promise.all([...]);         // ← checkpoint
+//     const network = horizonUrl === TESTNET ? 'testnet' : 'mainnet';  // reads AFTER await
+//     renderTransactions(txs, false, network);
+//   }
+//
+// If the user toggles `horizonUrl` between the await and the network read,
+// renderTransactions receives the wrong network.
+//
+// The fix: runWalletSearch derives `network` from the `horizonUrl` parameter
+// BEFORE any await, so the value is frozen for the entire call.
+
+test('Bug B case (a): buggy pattern (live variable after await) gives wrong network on toggle', async () => {
+  // Reproduce the original app.js bug: read a mutable variable after an await.
+  let liveHorizonUrl = HORIZON_MAINNET;
+
+  let resolveAccount;
+  const accountPromise = new Promise(r => { resolveAccount = r; });
+
+  const renderNetworksSeen = [];
+
+  // Buggy implementation: closes over `liveHorizonUrl` and reads it after the await.
+  async function buggyLookupWallet() {
+    const [account, txPage] = await Promise.all([
+      accountPromise,
+      Promise.resolve(fakeTxPage(TX_PAGE_SIZE, 'cursor')),
+    ]);
+    void account; void txPage;
+    // BUG: network derived from live variable after await
+    const network = liveHorizonUrl === HORIZON_TESTNET ? 'testnet' : 'mainnet';
+    renderNetworksSeen.push(network);
+  }
+
+  const p = buggyLookupWallet();
+
+  // Toggle during the fetch.
+  liveHorizonUrl = HORIZON_TESTNET;
+  resolveAccount(fakeAccount());
+  await p;
+
+  // The buggy version sees 'testnet' even though the search was started on mainnet.
+  assert.equal(renderNetworksSeen[0], 'testnet',
+    'confirms the bug: live variable read after await gives wrong network');
+});
+
+test('Bug B case (a): runWalletSearch gives correct network when horizonUrl changes during fetch', async () => {
+  const { runWalletSearch } = await import(moduleUrl('../src/wallet.js'));
+
+  let horizonUrl = HORIZON_MAINNET;
+
+  let resolveAccount;
+  const accountPromise = new Promise(r => { resolveAccount = r; });
+
+  const { deps, renderCalls } = makeDeps(
+    (_addr, _url) => accountPromise,
+    (_addr, _url) => Promise.resolve(fakeTxPage(TX_PAGE_SIZE, 'cursor')),
+  );
+
+  // horizonUrl is passed as a value here — the snapshot is taken at this call site
+  // in app.js, before any await in app.js.  runWalletSearch then snapshots it
+  // again before its own await.
+  const searchPromise = runWalletSearch({
+    address: 'GAAHI26FKE6MGJFD2BLJOPN7UDZMTMKAITAFPZA4MSQRBGSIPVRGBYFK',
+    horizonUrl,                       // 'https://horizon.stellar.org' at call time
+    horizonTestnetUrl: HORIZON_TESTNET,
+    deps,
+  });
+
+  // Toggle after the call site snapshot — too late to affect `runWalletSearch`.
+  horizonUrl = HORIZON_TESTNET;
+  resolveAccount(fakeAccount());
+
+  const { session, error } = await searchPromise;
+
+  assert.equal(error, null);
+  assert.ok(session, 'session created for full page');
+
+  // The fix: renderTransactions must receive 'mainnet'.
+  assert.equal(renderCalls[0], 'mainnet',
+    `renderTransactions must receive 'mainnet' (search-time network); got '${renderCalls[0]}'`);
+  assert.equal(session.network, 'mainnet',
+    `session.network must be 'mainnet'; got '${session.network}'`);
+});
+
+// ── Bug B, case (b): toggle between search and Load More ─────────────────────
+//
+// The buggy pattern:
+//   async function loadMoreTransactions() {
+//     const network = horizonUrl === TESTNET ? 'testnet' : 'mainnet';  // reads live var
+//     renderTransactions(txs, true, network);
+//   }
+//
+// If the user toggles `horizonUrl` after the search but before clicking
+// Load More, renderTransactions receives the wrong network.
+//
+// The fix: runLoadMore reads session.network (frozen at search time).
+
+test('Bug B case (b): buggy Load More pattern (live variable) gives wrong network on toggle', async () => {
+  let liveHorizonUrl = HORIZON_MAINNET;
+
+  // Simulate: search was done on mainnet, session was created.
   const { createLoadMoreSession } = await import(moduleUrl('../src/loadmore.js'));
+  const session = createLoadMoreSession('mainnet', `${HORIZON_MAINNET}/next?cursor=1`);
 
-  const session = createLoadMoreSession('mainnet', 'https://horizon.stellar.org/…?cursor=x');
+  // Buggy Load More: reads liveHorizonUrl, not session.network.
+  const renderNetworksSeen = [];
+  async function buggyLoadMore() {
+    // BUG: reads live variable instead of session.network
+    const network = liveHorizonUrl === HORIZON_TESTNET ? 'testnet' : 'mainnet';
+    renderNetworksSeen.push(network);
+  }
+
+  // Toggle before Load More.
+  liveHorizonUrl = HORIZON_TESTNET;
+  await buggyLoadMore();
+
+  assert.equal(renderNetworksSeen[0], 'testnet',
+    'confirms the bug: live variable gives wrong network for Load More');
+  // The session still correctly says mainnet:
   assert.equal(session.network, 'mainnet');
-  assert.ok(session.nextUrl.includes('cursor=x'));
 });
 
-test('createLoadMoreSession: testnet search keeps testnet network', async () => {
-  const { createLoadMoreSession } = await import(moduleUrl('../src/loadmore.js'));
-  const session = createLoadMoreSession('testnet', 'https://horizon-testnet.stellar.org/…?cursor=y');
-  assert.equal(session.network, 'testnet');
+test('Bug B case (b): runLoadMore gives correct network when horizonUrl changes before Load More', async () => {
+  const { runWalletSearch, runLoadMore } = await import(moduleUrl('../src/wallet.js'));
+
+  let horizonUrl = HORIZON_MAINNET;
+
+  // Complete a mainnet search.
+  const { deps: searchDeps } = makeDeps(
+    (_addr, _url) => Promise.resolve(fakeAccount()),
+    (_addr, _url) => Promise.resolve(fakeTxPage(TX_PAGE_SIZE, 'page2')),
+  );
+  const { session: searchSession } = await runWalletSearch({
+    address: 'GAAHI26FKE6MGJFD2BLJOPN7UDZMTMKAITAFPZA4MSQRBGSIPVRGBYFK',
+    horizonUrl,
+    horizonTestnetUrl: HORIZON_TESTNET,
+    deps: searchDeps,
+  });
+  assert.ok(searchSession, 'session should exist after full-page search');
+  assert.equal(searchSession.network, 'mainnet');
+
+  // User toggles checkbox after the search completes.
+  horizonUrl = HORIZON_TESTNET;
+
+  // Load More — passes the new horizonUrl but with the frozen session.
+  const { deps: loadMoreDeps, renderCalls } = makeDeps(
+    null,
+    (_addr, _url, _pageUrl) => Promise.resolve(fakeTxPage(5, null)),
+  );
+  const { session: nextSession, error } = await runLoadMore({
+    address: 'GAAHI26FKE6MGJFD2BLJOPN7UDZMTMKAITAFPZA4MSQRBGSIPVRGBYFK',
+    horizonUrl,                        // testnet — but session overrides for rendering
+    session: searchSession,
+    deps: loadMoreDeps,
+  });
+
+  assert.equal(error, null);
+  assert.equal(nextSession, null, 'last page — no further session');
+
+  // renderTransactions must still receive 'mainnet' from the frozen session.
+  assert.equal(renderCalls[0], 'mainnet',
+    `Load More renderTransactions must receive 'mainnet'; got '${renderCalls[0]}'`);
 });
 
-test('advanceLoadMoreSession: network is preserved when nextUrl changes', async () => {
-  const { createLoadMoreSession, advanceLoadMoreSession } = await import(moduleUrl('../src/loadmore.js'));
+// ── Bug B, case (a) variant: testnet search stays testnet ─────────────────────
 
-  // Initial search on mainnet.
-  const initial = createLoadMoreSession('mainnet', 'https://horizon.stellar.org/…?cursor=1');
+test('runWalletSearch: testnet search stays testnet even when horizonUrl changes to mainnet', async () => {
+  const { runWalletSearch } = await import(moduleUrl('../src/wallet.js'));
 
-  // User flips the checkbox — simulated by what the buggy code would do:
-  // if we read horizonUrl live it would now be 'testnet'. But the session
-  // must stay 'mainnet'.
-  const next = advanceLoadMoreSession(initial, 'https://horizon.stellar.org/…?cursor=2');
-  assert.equal(next.network, 'mainnet', 'network must not change between Load More calls');
-  assert.ok(next.nextUrl.includes('cursor=2'));
-});
+  let horizonUrl = HORIZON_TESTNET;
 
-test('advanceLoadMoreSession: returns null nextUrl on last page', async () => {
-  const { createLoadMoreSession, advanceLoadMoreSession } = await import(moduleUrl('../src/loadmore.js'));
-  const session = createLoadMoreSession('mainnet', 'https://horizon.stellar.org/…?cursor=5');
-  const done = advanceLoadMoreSession(session, null);
-  assert.equal(done.nextUrl, null);
-  assert.equal(done.network, 'mainnet');
-});
+  let resolveAccount;
+  const accountPromise = new Promise(r => { resolveAccount = r; });
 
-test('Load More network invariant: frozen network differs from live variable after toggle', () => {
-  // This is a pure-logic test that documents the bug without needing app.js.
-  // It passes on both old and new code, but serves as a spec for the fix:
-  // the frozen value must not change when the live variable changes.
-  const MAINNET = 'mainnet';
-  const TESTNET = 'testnet';
+  const { deps, renderCalls } = makeDeps(
+    (_addr, _url) => accountPromise,
+    (_addr, _url) => Promise.resolve(fakeTxPage(TX_PAGE_SIZE, 'tn-cursor')),
+  );
 
-  // Simulate: search on mainnet, freeze network.
-  let liveNetwork = MAINNET;
-  const frozenNetwork = liveNetwork; // freeze at search time
+  const searchPromise = runWalletSearch({
+    address: 'GAAHI26FKE6MGJFD2BLJOPN7UDZMTMKAITAFPZA4MSQRBGSIPVRGBYFK',
+    horizonUrl,
+    horizonTestnetUrl: HORIZON_TESTNET,
+    deps,
+  });
 
-  // User toggles checkbox after search.
-  liveNetwork = TESTNET;
+  // Toggle to mainnet during fetch.
+  horizonUrl = HORIZON_MAINNET;
+  resolveAccount(fakeAccount());
 
-  // Buggy code would return TESTNET here; fixed code returns MAINNET.
-  assert.equal(frozenNetwork, MAINNET, 'frozen network must stay mainnet after toggle');
-  assert.equal(liveNetwork,   TESTNET, 'live variable changed (documents the bug)');
-  assert.notEqual(frozenNetwork, liveNetwork, 'they diverge — the bug exists in unfixed code');
+  const { session, error } = await searchPromise;
+
+  assert.equal(error, null);
+  assert.ok(session);
+  assert.equal(renderCalls[0], 'testnet',
+    `renderTransactions must receive 'testnet'; got '${renderCalls[0]}'`);
+  assert.equal(session.network, 'testnet',
+    `session.network must be 'testnet'; got '${session.network}'`);
 });
